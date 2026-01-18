@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "UserService": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5002",
+      "dotnetRunMessages": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}
