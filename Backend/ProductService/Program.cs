@@ -3,8 +3,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using ProductService.Data;
 using ProductService.Models;
-using System.Text;
+using System.Net.Http.Headers;
 
+// -------------------- BUILDER --------------------
 var builder = WebApplication.CreateBuilder(args);
 
 // -------------------- AUTH --------------------
@@ -21,6 +22,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddAuthorization();
+
+// -------------------- HTTP CLIENT (ImageService) --------------------
+builder.Services.AddHttpClient("ImageService", (sp, client) =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    client.BaseAddress = new Uri(config["Services:ImageService"]!);
+});
 
 // -------------------- DATABASE --------------------
 builder.Services.AddDbContext<ProductDbContext>(options =>
@@ -39,7 +47,6 @@ app.UseSwaggerUI();
 
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseStaticFiles();
 
 // -------------------- MINIMAL APIs --------------------
 
@@ -48,8 +55,7 @@ app.MapGet("/api/products", async (ProductDbContext db) =>
 {
     var products = await db.Products
         .Include(p => p.Category)
-        .Include(p => p.Variants)
-            .ThenInclude(v => v.Metal)
+        .Include(p => p.Variants).ThenInclude(v => v.Metal)
         .Include(p => p.Images)
         .ToListAsync();
 
@@ -62,8 +68,7 @@ app.MapGet("/api/products/{id:guid}", async (Guid id, ProductDbContext db) =>
 {
     var product = await db.Products
         .Include(p => p.Category)
-        .Include(p => p.Variants)
-            .ThenInclude(v => v.Metal)
+        .Include(p => p.Variants).ThenInclude(v => v.Metal)
         .Include(p => p.Images)
         .FirstOrDefaultAsync(p => p.Id == id);
 
@@ -73,20 +78,18 @@ app.MapGet("/api/products/{id:guid}", async (Guid id, ProductDbContext db) =>
 }).AllowAnonymous();
 
 
-// POST: /api/products
-app.MapPost("/api/products", async (Product product, ProductDbContext db) =>
+// POST: /api/products (ADMIN)
+app.MapPost("/api/products", async (
+    CreateProductRequest req,
+    ProductDbContext db) =>
 {
-    product.Id = Guid.NewGuid();
-
-    foreach (var variant in product.Variants)
+    var product = new Product
     {
-        variant.Id = Guid.NewGuid();
-    }
-
-    foreach (var image in product.Images)
-    {
-        image.Id = Guid.NewGuid();
-    }
+        Id = Guid.NewGuid(),
+        Name = req.Name,
+        Description = req.Description,
+        CategoryId = req.CategoryId
+    };
 
     db.Products.Add(product);
     await db.SaveChangesAsync();
@@ -96,29 +99,30 @@ app.MapPost("/api/products", async (Product product, ProductDbContext db) =>
 }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
 
-// PUT: /api/products/{id}
-app.MapPut("/api/products/{id:guid}", async (Guid id, Product updated, ProductDbContext db) =>
+// PUT: /api/products/{id} (ADMIN)
+app.MapPut("/api/products/{id:guid}", async (
+    Guid id,
+    UpdateProductRequest req,
+    ProductDbContext db) =>
 {
-    var existing = await db.Products
-        .Include(p => p.Variants)
-        .Include(p => p.Images)
-        .FirstOrDefaultAsync(p => p.Id == id);
-
-    if (existing is null)
+    var product = await db.Products.FindAsync(id);
+    if (product is null)
         return Results.NotFound(new { Message = "Product not found" });
 
-    existing.Name = updated.Name;
-    existing.Description = updated.Description;
-    existing.CategoryId = updated.CategoryId;
+    product.Name = req.Name;
+    product.Description = req.Description;
+    product.CategoryId = req.CategoryId;
 
     await db.SaveChangesAsync();
-    return Results.Ok(existing);
+    return Results.Ok(product);
 
 }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
 
-// DELETE: /api/products/{id}
-app.MapDelete("/api/products/{id:guid}", async (Guid id, ProductDbContext db) =>
+// DELETE: /api/products/{id} (ADMIN)
+app.MapDelete("/api/products/{id:guid}", async (
+    Guid id,
+    ProductDbContext db) =>
 {
     var product = await db.Products.FindAsync(id);
     if (product is null)
@@ -132,7 +136,76 @@ app.MapDelete("/api/products/{id:guid}", async (Guid id, ProductDbContext db) =>
 }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
 
-// -------------------- SEED --------------------
-ProductSeeder.SeedInitialData(app);
+// POST: /api/products/{productId}/images (ADMIN)
+app.MapPost("/api/products/{productId:guid}/images", async (
+    Guid productId,
+    IFormFile file,
+    ProductDbContext db,
+    IHttpClientFactory httpClientFactory) =>
+{
+    var product = await db.Products
+        .Include(p => p.Images)
+        .FirstOrDefaultAsync(p => p.Id == productId);
+
+    if (product == null)
+        return Results.NotFound("Product not found");
+
+    if (file == null || file.Length == 0)
+        return Results.BadRequest("Image missing");
+
+    var client = httpClientFactory.CreateClient("ImageService");
+
+    using var content = new MultipartFormDataContent();
+    using var streamContent = new StreamContent(file.OpenReadStream());
+
+    streamContent.Headers.ContentType =
+        new MediaTypeHeaderValue(file.ContentType);
+
+    content.Add(streamContent, "file", file.FileName);
+
+    var response = await client.PostAsync("/api/images", content);
+    if (!response.IsSuccessStatusCode)
+        return Results.Problem("Image upload failed");
+
+    var imageResponse =
+        await response.Content.ReadFromJsonAsync<ImageUploadResponse>();
+
+    product.Images.Add(new ProductImage
+    {
+        Id = Guid.NewGuid(),
+        ProductId = productId,
+        ImageUrl = imageResponse!.Url
+    });
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(imageResponse.Url);
+
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"))
+.Accepts(typeof(IFormFile), "multipart/form-data")
+.DisableAntiforgery();
+
+
+// -------------------- SEED (DEV ONLY) --------------------
+if (app.Environment.IsDevelopment())
+{
+    ProductSeeder.SeedInitialData(app);
+}
 
 app.Run();
+
+// -------------------- LOCAL RECORDS --------------------
+record ImageUploadResponse(string Url);
+
+record CreateProductRequest(
+    string Name,
+    string Description,
+    Guid CategoryId
+);
+
+record UpdateProductRequest(
+    string Name,
+    string Description,
+    Guid CategoryId
+);
