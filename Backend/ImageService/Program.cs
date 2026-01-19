@@ -1,19 +1,17 @@
 ﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
-using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Swagger and Controllers
+// Swagger
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-builder.Services.AddControllers();
 
-// ✅ Add JWT Authentication
-builder.Services.AddAuthentication("Bearer")
-    .AddJwtBearer("Bearer", options =>
+// JWT Authentication (shared auth service)
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
     {
-        options.Authority = "http://localhost:5002";
+        options.Authority = "http://localhost:5002"; // User/Auth service
         options.RequireHttpsMetadata = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -25,41 +23,57 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
-// Middleware order matters
-app.UseStaticFiles();
+// Middleware order
 app.UseSwagger();
 app.UseSwaggerUI();
 
-app.UseAuthentication();  // ✅ JWT auth middleware
+app.UseAuthentication();
 app.UseAuthorization();
 
-// Controllers if any
-app.MapControllers();
+// --------------------------------------------------
+// IMAGE UPLOAD ENDPOINT (Admin only)
+// --------------------------------------------------
+app.MapPost("/api/images/upload", async (HttpRequest request) =>
+{
+    if (!request.HasFormContentType)
+        return Results.BadRequest("Form-data required");
 
-//// ✅ Protected image upload endpoint
-//app.MapPost("/api/upload", async (HttpRequest request) =>
-//{
-//    if (!request.HasFormContentType)
-//        return Results.BadRequest("Invalid form content");
+    var form = await request.ReadFormAsync();
+    var file = form.Files.GetFile("image");
 
-//    var form = await request.ReadFormAsync();
-//    var file = form.Files.GetFile("image");
+    if (file == null || file.Length == 0)
+        return Results.BadRequest("No image uploaded");
 
-//    if (file == null || file.Length == 0)
-//        return Results.BadRequest("No image uploaded");
+    // TEMP LOCAL STORAGE (will be replaced by S3 later)
+    var imagesPath = Path.Combine(app.Environment.ContentRootPath, "images");
+    Directory.CreateDirectory(imagesPath);
 
-//    var uploads = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot/images");
-//    Directory.CreateDirectory(uploads);
+    var fileName = $"{Guid.NewGuid()}{Path.GetExtension(file.FileName)}";
+    var filePath = Path.Combine(imagesPath, fileName);
 
-//    var fileName = Guid.NewGuid() + Path.GetExtension(file.FileName);
-//    var filePath = Path.Combine(uploads, fileName);
+    using var stream = new FileStream(filePath, FileMode.Create);
+    await file.CopyToAsync(stream);
 
-//    using var stream = new FileStream(filePath, FileMode.Create);
-//    await file.CopyToAsync(stream);
+    // URL returned to ProductService
+    var imageUrl = $"http://localhost:5004/images/{fileName}";
 
-//    var imageUrl = $"/images/{fileName}";
-//    return Results.Ok(new { url = imageUrl });
-//})
-//.RequireAuthorization(policy => policy.RequireRole("Admin")); // ✅ Protect with Admin role
+    return Results.Ok(new
+    {
+        url = imageUrl
+    });
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"))
+.WithName("UploadImage")
+.WithOpenApi();
+
+// --------------------------------------------------
+// SERVE IMAGES (TEMP ONLY)
+// --------------------------------------------------
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
+        Path.Combine(app.Environment.ContentRootPath, "images")),
+    RequestPath = "/images"
+});
 
 app.Run();

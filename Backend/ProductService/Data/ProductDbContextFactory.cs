@@ -19,7 +19,7 @@ namespace ProductService.Data
 
             var connectionString = configuration.GetConnectionString("DefaultConnection");
 
-            optionsBuilder.UseSqlServer(connectionString);
+            optionsBuilder.UseNpgsql(connectionString);
 
             return new ProductDbContext(optionsBuilder.Options);
         }

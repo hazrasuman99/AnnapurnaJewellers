@@ -5,20 +5,14 @@ namespace ProductService.Models
     public class Product
     {
         public Guid Id { get; set; }
+        public string Name { get; set; } = "";
+        public string Description { get; set; } = "";
 
-        [Required]
-        [MaxLength(100)]
-        public string Name { get; set; }
+        public Guid CategoryId { get; set; }
+        public Category Category { get; set; }
 
-        [MaxLength(500)]
-        public string? Description { get; set; }
-
-        [MaxLength(100)]
-        public string? Category { get; set; }
-
-        [Range(0, double.MaxValue)]
-        public decimal Price { get; set; }
-
-        public string? ImageUrl { get; set; }
+        public ICollection<ProductVariant> Variants { get; set; } = new List<ProductVariant>();
+        public ICollection<ProductImage> Images { get; set; } = new List<ProductImage>();
     }
+
 }

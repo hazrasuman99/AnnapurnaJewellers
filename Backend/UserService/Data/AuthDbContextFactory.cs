@@ -16,7 +16,7 @@ namespace UserService.Data
                 .Build();
 
             var optionsBuilder = new DbContextOptionsBuilder<AuthDbContext>();
-            optionsBuilder.UseSqlServer(config.GetConnectionString("AuthConnection"));
+            //optionsBuilder.usenpgsq(config.GetConnectionString("AuthConnection"));
 
             return new AuthDbContext(optionsBuilder.Options);
         }
