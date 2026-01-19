@@ -1,6 +1,8 @@
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
+using Microsoft.OpenApi.Models;
 using ProductService.Data;
 using ProductService.Models;
 using System.Net.Http.Headers;
@@ -37,7 +39,42 @@ builder.Services.AddDbContext<ProductDbContext>(options =>
 
 // -------------------- SWAGGER --------------------
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(c =>
+{
+    c.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "ProductService API",
+        Version = "v1"
+    });
+
+    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "Bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Enter: Bearer {your JWT token}"
+    });
+
+    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference
+                {
+                    Type = ReferenceType.SecurityScheme,
+                    Id = "Bearer"
+                }
+            },
+            Array.Empty<string>()
+        }
+    });
+});
+
+
+
 
 // -------------------- APP --------------------
 var app = builder.Build();
@@ -143,23 +180,24 @@ app.MapPost("/api/products/{productId:guid}/images", async (
     ProductDbContext db,
     IHttpClientFactory httpClientFactory) =>
 {
-    var product = await db.Products
-        .Include(p => p.Images)
-        .FirstOrDefaultAsync(p => p.Id == productId);
-
-    if (product == null)
-        return Results.NotFound("Product not found");
-
     if (file == null || file.Length == 0)
         return Results.BadRequest("Image missing");
 
+    // ✅ No tracking, no concurrency issues
+    var productExists = await db.Products
+        .AnyAsync(p => p.Id == productId);
+
+    if (!productExists)
+        return Results.NotFound("Product not found");
+
+    // Call ImageService
     var client = httpClientFactory.CreateClient("ImageService");
 
     using var content = new MultipartFormDataContent();
     using var streamContent = new StreamContent(file.OpenReadStream());
 
     streamContent.Headers.ContentType =
-        new MediaTypeHeaderValue(file.ContentType);
+        new System.Net.Http.Headers.MediaTypeHeaderValue(file.ContentType);
 
     content.Add(streamContent, "file", file.FileName);
 
@@ -170,7 +208,8 @@ app.MapPost("/api/products/{productId:guid}/images", async (
     var imageResponse =
         await response.Content.ReadFromJsonAsync<ImageUploadResponse>();
 
-    product.Images.Add(new ProductImage
+    // ✅ Explicit insert, no navigation properties
+    db.ProductImages.Add(new ProductImage
     {
         Id = Guid.NewGuid(),
         ProductId = productId,
@@ -185,6 +224,7 @@ app.MapPost("/api/products/{productId:guid}/images", async (
 .RequireAuthorization(policy => policy.RequireRole("Admin"))
 .Accepts(typeof(IFormFile), "multipart/form-data")
 .DisableAntiforgery();
+
 
 
 // -------------------- SEED (DEV ONLY) --------------------
