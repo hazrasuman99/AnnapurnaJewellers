@@ -20,20 +20,5 @@ namespace UserService.Data
 
             return new AuthDbContext(optionsBuilder.Options);
         }
-
-        public static void Seed(WebApplication app)
-        {
-            using var scope = app.Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
-
-            if (!db.Users.Any())
-            {
-                db.Users.AddRange(
-                    new User { Email = "admin@example.com", Password = "admin123", Role = "Admin" },
-                    new User { Email = "user@example.com", Password = "user123", Role = "Customer" }
-                );
-                db.SaveChanges();
-            }
-        }
     }
 }

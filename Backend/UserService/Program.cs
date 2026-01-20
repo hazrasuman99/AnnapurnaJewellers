@@ -83,7 +83,13 @@ app.UseSwaggerUI();
 //});
 
 
-AuthDbContextFactory.Seed(app);
+using (var scope = app.Services.CreateScope())
+{
+    var services = scope.ServiceProvider;
+    await UserSeeder.SeedAdminAsync(services);
+}
+
 app.Run();
+
 
 record LoginModel(string Email, string Password);

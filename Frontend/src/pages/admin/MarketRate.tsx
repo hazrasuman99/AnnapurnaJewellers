@@ -9,7 +9,7 @@ export default function MarketRate() {
 
   // TEMP: hardcode 24K Gold purity ID
   // Replace this with actual ID from DB
-  const BASE_24K_PURITY_ID = "1234567890abcdef1234567890abcd";
+  const BASE_24K_PURITY_ID = "f73946fc-8267-46c9-a857-0cb00f8dc918";
 
   const token = localStorage.getItem("token");
 
