@@ -11,7 +11,9 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173")
+        policy.WithOrigins(
+            "http://localhost:5173",
+            "http://localhost:5174")
               .AllowAnyHeader()
               .AllowAnyMethod();
     });
@@ -47,11 +49,12 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+app.UseSwagger();
+app.UseSwaggerUI();
 
 app.UseCors("AllowFrontend");
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapControllers();
 
 
 app.MapPost("/api/auth/login", async (
@@ -105,8 +108,7 @@ using (var scope = app.Services.CreateScope())
 {
     await UserSeeder.SeedAdminAsync(scope.ServiceProvider);
 }
-app.UseSwagger();
-app.UseSwaggerUI();
+
 app.Run();
 
 record LoginRequest(string Email, string Password);

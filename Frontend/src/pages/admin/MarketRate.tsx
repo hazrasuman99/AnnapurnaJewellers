@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 
-const API_BASE = "http://localhost:5000"; // YARP later
+const API_BASE = "http://localhost:5001"; // YARP later
 
 export default function MarketRate() {
   const { token } = useAuth();
