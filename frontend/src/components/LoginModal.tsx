@@ -68,26 +68,50 @@ export default function LoginModal({
     console.log(`OTP sent to +91-${mobile}`);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+const handleSubmit = async (e: React.FormEvent) => {
+  e.preventDefault();
 
-    if (useOtp) {
-      if (!otpSent || otp.trim().length < 4) {
-        alert('Enter a valid OTP');
-        return;
-      }
-      console.log('Logging in with OTP:', mobile, otp);
-    } else {
-      if (!mobile.includes('@') || password.trim().length === 0) {
-        alert('Enter a valid email and password');
-        return;
-      }
-      console.log('Logging in with Email/Password');
+  if (useOtp) {
+    alert("OTP login not wired yet");
+    return;
+  }
+
+  if (!mobile.includes("@") || password.trim().length === 0) {
+    alert("Enter a valid email and password");
+    return;
+  }
+
+  try {
+    const res = await fetch("http://localhost:5002/api/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email: mobile,
+        password: password,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error("Invalid email or password");
     }
 
-    login();
-    setTimeout(onClose, 500);
-  };
+    const data = await res.json();
+
+    if (!data.token) {
+      throw new Error("Token not returned from server");
+    }
+
+    // ✅ THIS IS THE CRITICAL LINE
+    login(data.token);
+
+    setTimeout(onClose, 300);
+  } catch (err: any) {
+    alert(err.message || "Login failed");
+  }
+};
+
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm bg-black/40 animate-fade-in">

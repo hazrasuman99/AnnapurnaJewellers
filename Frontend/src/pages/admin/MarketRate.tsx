@@ -1,8 +1,10 @@
 import React, { useState } from "react";
+import { useAuth } from "../../contexts/AuthContext";
 
 const API_BASE = "http://localhost:5000"; // YARP later
 
 export default function MarketRate() {
+  const { token } = useAuth();
   const [price, setPrice] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
@@ -11,7 +13,6 @@ export default function MarketRate() {
   // Replace this with actual ID from DB
   const BASE_24K_PURITY_ID = "f73946fc-8267-46c9-a857-0cb00f8dc918";
 
-  const token = localStorage.getItem("token");
 
   async function handleSubmit() {
     if (!price) {
