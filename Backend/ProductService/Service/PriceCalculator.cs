@@ -4,13 +4,16 @@ namespace ProductService.Service
 {
     public static class PriceCalculator
     {
-        public static decimal Calculate(ProductVariant productVariant, Metal metal)
+        public static decimal Calculate(ProductVariant variant, MarketRate marketRate)
         {
-            var metalCost = productVariant.WeightInGrams * metal.PricePerGram;
+            var metalCost =
+                variant.WeightInGrams * marketRate.PricePerGram;
 
-            var makingCharge = productVariant.WeightInGrams * productVariant.MakingChargePerGram;
+            var makingCharge =
+                variant.WeightInGrams * variant.MakingChargePerGram;
 
             return metalCost + makingCharge;
         }
     }
+
 }

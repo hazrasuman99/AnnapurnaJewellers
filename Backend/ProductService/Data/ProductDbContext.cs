@@ -13,5 +13,23 @@ namespace ProductService.Data
         public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
         public DbSet<Metal> Metals => Set<Metal>();
         public DbSet<ProductImage> ProductImages => Set<ProductImage>();
+        public DbSet<MetalPurity> MetalPurities => Set<MetalPurity>();
+        public DbSet<MarketRate> MarketRates => Set<MarketRate>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<MetalPurity>()
+                .HasOne(mp => mp.Metal)
+                .WithMany()
+                .HasForeignKey(mp => mp.MetalId);
+
+            modelBuilder.Entity<MarketRate>()
+                .HasOne(mr => mr.MetalPurity)
+                .WithMany()
+                .HasForeignKey(mr => mr.MetalPurityId);
+
+            base.OnModelCreating(modelBuilder);
+        }
+
     }
 }

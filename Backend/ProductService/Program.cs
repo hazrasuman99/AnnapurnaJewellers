@@ -88,92 +88,6 @@ app.UseAuthorization();
 
 // -------------------- MINIMAL APIs --------------------
 
-// GET: /api/products
-app.MapGet("/api/products", async (ProductDbContext db) =>
-{
-    var products = await db.Products
-        .Include(p => p.Category)
-        .Include(p => p.Variants).ThenInclude(v => v.Metal)
-        .Include(p => p.Images)
-        .ToListAsync();
-
-    return Results.Ok(products);
-}).AllowAnonymous();
-
-
-// GET: /api/products/{id}
-app.MapGet("/api/products/{id:guid}", async (Guid id, ProductDbContext db) =>
-{
-    var product = await db.Products
-        .Include(p => p.Category)
-        .Include(p => p.Variants).ThenInclude(v => v.Metal)
-        .Include(p => p.Images)
-        .FirstOrDefaultAsync(p => p.Id == id);
-
-    return product is null
-        ? Results.NotFound(new { Message = "Product not found" })
-        : Results.Ok(product);
-}).AllowAnonymous();
-
-
-// POST: /api/products (ADMIN)
-app.MapPost("/api/products", async (
-    CreateProductRequest req,
-    ProductDbContext db) =>
-{
-    var product = new Product
-    {
-        Id = Guid.NewGuid(),
-        Name = req.Name,
-        Description = req.Description,
-        CategoryId = req.CategoryId
-    };
-
-    db.Products.Add(product);
-    await db.SaveChangesAsync();
-
-    return Results.Created($"/api/products/{product.Id}", product);
-
-}).RequireAuthorization(policy => policy.RequireRole("Admin"));
-
-
-// PUT: /api/products/{id} (ADMIN)
-app.MapPut("/api/products/{id:guid}", async (
-    Guid id,
-    UpdateProductRequest req,
-    ProductDbContext db) =>
-{
-    var product = await db.Products.FindAsync(id);
-    if (product is null)
-        return Results.NotFound(new { Message = "Product not found" });
-
-    product.Name = req.Name;
-    product.Description = req.Description;
-    product.CategoryId = req.CategoryId;
-
-    await db.SaveChangesAsync();
-    return Results.Ok(product);
-
-}).RequireAuthorization(policy => policy.RequireRole("Admin"));
-
-
-// DELETE: /api/products/{id} (ADMIN)
-app.MapDelete("/api/products/{id:guid}", async (
-    Guid id,
-    ProductDbContext db) =>
-{
-    var product = await db.Products.FindAsync(id);
-    if (product is null)
-        return Results.NotFound();
-
-    db.Products.Remove(product);
-    await db.SaveChangesAsync();
-
-    return Results.NoContent();
-
-}).RequireAuthorization(policy => policy.RequireRole("Admin"));
-
-
 // POST: /api/products/{productId}/images (ADMIN)
 app.MapPost("/api/products/{productId:guid}/images", async (
     Guid productId,
@@ -231,25 +145,41 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
     CreateVariantRequest req,
     ProductDbContext db) =>
 {
-    var product = await db.Products.FindAsync(productId);
-    if (product == null)
+    // 1️⃣ Validate product
+    var productExists = await db.Products.AnyAsync(p => p.Id == productId);
+    if (!productExists)
         return Results.NotFound("Product not found");
 
-    var metal = await db.Metals.FindAsync(req.MetalId);
-    if (metal == null)
-        return Results.NotFound("Metal not found");
+    // 2️⃣ Load MetalPurity
+    var purity = await db.MetalPurities
+        .Include(mp => mp.Metal)
+        .FirstOrDefaultAsync(mp => mp.Id == req.MetalPurityId);
 
+    if (purity == null)
+        return Results.NotFound("Metal purity not found");
+
+    // 3️⃣ Load latest MarketRate for this purity
+    var marketRate = await db.MarketRates
+        .Where(mr => mr.MetalPurityId == purity.Id)
+        .OrderByDescending(mr => mr.UpdatedAt)
+        .FirstOrDefaultAsync();
+
+    if (marketRate == null)
+        return Results.Problem("Market rate not available");
+
+    // 4️⃣ Create variant
     var variant = new ProductVariant
     {
         Id = Guid.NewGuid(),
         ProductId = productId,
-        MetalId = metal.Id,
+        MetalPurityId = purity.Id,
         WeightInGrams = req.WeightInGrams,
-        MakingChargeType = "PerGram"`,
-        MakingChargePerGram = req.MakingChargeValue
+        MakingChargePerGram = req.MakingChargePerGram
     };
 
-    variant.Price = PriceCalculator.Calculate(variant, metal);
+    // 5️⃣ Calculate final price (purity-aware)
+    variant.FinalPrice =
+        PriceCalculator.Calculate(variant, marketRate);
 
     db.ProductVariants.Add(variant);
     await db.SaveChangesAsync();
@@ -260,6 +190,7 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
 
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
+
 
 
 
@@ -287,8 +218,8 @@ record UpdateProductRequest(
 );
 
 record CreateVariantRequest(
-    Guid MetalId,
+    Guid MetalPurityId,
     decimal WeightInGrams,
-    decimal MakingChargeValue
+    decimal MakingChargePerGram
 );
 

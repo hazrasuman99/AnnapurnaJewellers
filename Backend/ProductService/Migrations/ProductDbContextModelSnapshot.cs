@@ -17,7 +17,7 @@ namespace ProductService.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.2")
+                .HasAnnotation("ProductVersion", "9.0.12")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -35,6 +35,28 @@ namespace ProductService.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Categories");
+                });
+
+            modelBuilder.Entity("ProductService.Models.MarketRate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MetalPurityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("PricePerGram")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MetalPurityId");
+
+                    b.ToTable("MarketRates");
                 });
 
             modelBuilder.Entity("ProductService.Models.Metal", b =>
@@ -65,6 +87,29 @@ namespace ProductService.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Metals");
+                });
+
+            modelBuilder.Entity("ProductService.Models.MetalPurity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MetalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("PurityFactor")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MetalId");
+
+                    b.ToTable("MetalPurities");
                 });
 
             modelBuilder.Entity("ProductService.Models.Product", b =>
@@ -117,26 +162,50 @@ namespace ProductService.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("FinalPrice")
+                        .HasColumnType("numeric");
+
                     b.Property<decimal>("MakingChargePerGram")
                         .HasColumnType("numeric");
 
-                    b.Property<string>("MakingChargeType")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<Guid>("MetalId")
+                    b.Property<Guid>("MetalPurityId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("ProductId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("WeightInGrams")
+                        .HasColumnType("numeric");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("MetalId");
+                    b.HasIndex("MetalPurityId");
 
                     b.HasIndex("ProductId");
 
                     b.ToTable("ProductVariants");
+                });
+
+            modelBuilder.Entity("ProductService.Models.MarketRate", b =>
+                {
+                    b.HasOne("ProductService.Models.MetalPurity", "MetalPurity")
+                        .WithMany()
+                        .HasForeignKey("MetalPurityId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MetalPurity");
+                });
+
+            modelBuilder.Entity("ProductService.Models.MetalPurity", b =>
+                {
+                    b.HasOne("ProductService.Models.Metal", "Metal")
+                        .WithMany()
+                        .HasForeignKey("MetalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Metal");
                 });
 
             modelBuilder.Entity("ProductService.Models.Product", b =>
@@ -163,9 +232,9 @@ namespace ProductService.Migrations
 
             modelBuilder.Entity("ProductService.Models.ProductVariant", b =>
                 {
-                    b.HasOne("ProductService.Models.Metal", "Metal")
+                    b.HasOne("ProductService.Models.MetalPurity", "MetalPurity")
                         .WithMany()
-                        .HasForeignKey("MetalId")
+                        .HasForeignKey("MetalPurityId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -175,7 +244,7 @@ namespace ProductService.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.Navigation("Metal");
+                    b.Navigation("MetalPurity");
 
                     b.Navigation("Product");
                 });

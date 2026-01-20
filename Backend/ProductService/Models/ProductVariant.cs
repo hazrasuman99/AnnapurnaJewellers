@@ -7,12 +7,16 @@
         public Guid ProductId { get; set; }
         public Product Product { get; set; }
 
-        public Guid MetalId { get; set; }
-        public Metal Metal { get; set; }
-        public decimal Price { get; set; }
+        public Guid MetalPurityId { get; set; }
+        public MetalPurity MetalPurity { get; set; }
 
         public decimal WeightInGrams { get; set; }
+
+        // still per gram
         public decimal MakingChargePerGram { get; set; }
-        public string MakingChargeType { get; set; } = "PerGram";
+
+        // optional but recommended
+        public decimal FinalPrice { get; set; }
     }
+
 }

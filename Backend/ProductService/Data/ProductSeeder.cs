@@ -10,103 +10,70 @@ namespace ProductService.Data
             using var scope = app.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ProductDbContext>();
 
-            db.Database.Migrate();
-
-            if (db.Products.Any())
-                return;
-
-            // -------------------- CATEGORIES --------------------
-            var goldCategory = new Category
+            if (!db.Metals.Any())
             {
-                Id = Guid.NewGuid(),
-                Name = "Gold Jewellery"
-            };
+                var gold = new Metal { Id = Guid.NewGuid(), Name = "Gold" };
+                var silver = new Metal { Id = Guid.NewGuid(), Name = "Silver" };
 
-            var silverCategory = new Category
-            {
-                Id = Guid.NewGuid(),
-                Name = "Silver Jewellery"
-            };
+                db.Metals.AddRange(gold, silver);
+                db.SaveChanges();
 
-            db.Categories.AddRange(goldCategory, silverCategory);
-
-            // -------------------- METALS --------------------
-            var gold22K = new Metal
-            {
-                Id = Guid.NewGuid(),
-                Name = "Gold",
-                Purity = "22K",
-                Color = "Yellow",
-                PricePerGram = 6200
-            };
-
-            var silver925 = new Metal
-            {
-                Id = Guid.NewGuid(),
-                Name = "Silver",
-                Purity = "925",
-                Color = "Silver",
-                PricePerGram = 75
-            };
-
-            db.Metals.AddRange(gold22K, silver925);
-
-            // -------------------- PRODUCTS --------------------
-            var necklace = new Product
-            {
-                Id = Guid.NewGuid(),
-                Name = "22K Gold Necklace",
-                Description = "Elegant traditional gold necklace",
-                Category = goldCategory,
-                Variants =
+                // ---------- METAL PURITIES ----------
+                var gold24 = new MetalPurity
                 {
-                    new ProductVariant
+                    Id = Guid.NewGuid(),
+                    MetalId = gold.Id,
+                    Name = "24K",
+                    PurityFactor = 1.0m
+                };
+
+                var gold22 = new MetalPurity
+                {
+                    Id = Guid.NewGuid(),
+                    MetalId = gold.Id,
+                    Name = "22K",
+                    PurityFactor = 0.916m
+                };
+
+                var gold18 = new MetalPurity
+                {
+                    Id = Guid.NewGuid(),
+                    MetalId = gold.Id,
+                    Name = "18K",
+                    PurityFactor = 0.75m
+                };
+
+                db.MetalPurities.AddRange(gold24, gold22, gold18);
+                db.SaveChanges();
+
+                // ---------- MARKET RATES (MANUAL FOR NOW) ----------
+                db.MarketRates.AddRange(
+                    new MarketRate
                     {
                         Id = Guid.NewGuid(),
-                        Metal = gold22K,
-                        MakingChargePerGram = 850,
-                        MakingChargeType = "PerGram"
-                    }
-                },
-                Images =
-                {
-                    new ProductImage
+                        MetalPurityId = gold24.Id,
+                        PricePerGram = 7000m,
+                        UpdatedAt = DateTime.UtcNow
+                    },
+                    new MarketRate
                     {
                         Id = Guid.NewGuid(),
-                        ImageUrl = "https://dummy-cdn/jewellery/gold-necklace-1.jpg"
-                    }
-                }
-            };
-
-            var silverRing = new Product
-            {
-                Id = Guid.NewGuid(),
-                Name = "Sterling Silver Ring",
-                Description = "Classic silver ring with intricate design",
-                Category = silverCategory,
-                Variants =
-                {
-                    new ProductVariant
+                        MetalPurityId = gold22.Id,
+                        PricePerGram = 6412m, // 7000 × 0.916
+                        UpdatedAt = DateTime.UtcNow
+                    },
+                    new MarketRate
                     {
                         Id = Guid.NewGuid(),
-                        Metal = silver925,
-                        MakingChargePerGram = 50,
-                        MakingChargeType = "Flat"
+                        MetalPurityId = gold18.Id,
+                        PricePerGram = 5250m, // approx
+                        UpdatedAt = DateTime.UtcNow
                     }
-                },
-                Images =
-                {
-                    new ProductImage
-                    {
-                        Id = Guid.NewGuid(),
-                        ImageUrl = "https://dummy-cdn/jewellery/silver-ring-1.jpg"
-                    }
-                }
-            };
+                );
 
-            db.Products.AddRange(necklace, silverRing);
-
-            db.SaveChanges();
+                db.SaveChanges();
+            }
         }
+
     }
 }
