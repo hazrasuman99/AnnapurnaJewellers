@@ -5,6 +5,7 @@ using Microsoft.OpenApi;
 using Microsoft.OpenApi.Models;
 using ProductService.Data;
 using ProductService.Models;
+using ProductService.Service;
 using System.Net.Http.Headers;
 
 // -------------------- BUILDER --------------------
@@ -225,6 +226,41 @@ app.MapPost("/api/products/{productId:guid}/images", async (
 .Accepts(typeof(IFormFile), "multipart/form-data")
 .DisableAntiforgery();
 
+app.MapPost("/api/products/{productId:guid}/variants", async (
+    Guid productId,
+    CreateVariantRequest req,
+    ProductDbContext db) =>
+{
+    var product = await db.Products.FindAsync(productId);
+    if (product == null)
+        return Results.NotFound("Product not found");
+
+    var metal = await db.Metals.FindAsync(req.MetalId);
+    if (metal == null)
+        return Results.NotFound("Metal not found");
+
+    var variant = new ProductVariant
+    {
+        Id = Guid.NewGuid(),
+        ProductId = productId,
+        MetalId = metal.Id,
+        WeightInGrams = req.WeightInGrams,
+        MakingChargeType = "PerGram"`,
+        MakingChargePerGram = req.MakingChargeValue
+    };
+
+    variant.Price = PriceCalculator.Calculate(variant, metal);
+
+    db.ProductVariants.Add(variant);
+    await db.SaveChangesAsync();
+
+    return Results.Created(
+        $"/api/products/{productId}/variants/{variant.Id}",
+        variant);
+
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
 
 
 // -------------------- SEED (DEV ONLY) --------------------
@@ -249,3 +285,10 @@ record UpdateProductRequest(
     string Description,
     Guid CategoryId
 );
+
+record CreateVariantRequest(
+    Guid MetalId,
+    decimal WeightInGrams,
+    decimal MakingChargeValue
+);
+
