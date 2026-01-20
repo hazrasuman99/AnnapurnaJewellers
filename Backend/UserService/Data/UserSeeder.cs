@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using UserService.Models;
 
 namespace UserService.Data
@@ -7,41 +8,20 @@ namespace UserService.Data
     {
         public static async Task SeedAdminAsync(IServiceProvider services)
         {
-            var userManager = services.GetRequiredService<UserManager<AppUser>>();
-            var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
+            var db = services.GetRequiredService<AuthDbContext>();
 
-            // 1️⃣ Ensure Admin role exists
-            if (!await roleManager.RoleExistsAsync("Admin"))
+            await db.Database.MigrateAsync(); // 🔑 creates tables
+
+            if (!db.Users.Any(u => u.Role == "Admin"))
             {
-                await roleManager.CreateAsync(new IdentityRole("Admin"));
-            }
-
-            // 2️⃣ Ensure Admin user exists
-            var adminEmail = "admin@annapurna.com";
-            var adminPassword = "Admin@123"; // change later
-
-            var adminUser = await userManager.FindByEmailAsync(adminEmail);
-
-            if (adminUser == null)
-            {
-                adminUser = new AppUser
+                db.Users.Add(new User
                 {
-                    UserName = adminEmail,
-                    Email = adminEmail,
-                    EmailConfirmed = true
-                };
+                    Email = "admin@annapurna.com",
+                    Password = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                    Role = "Admin"
+                });
 
-                var result = await userManager.CreateAsync(adminUser, adminPassword);
-
-                if (!result.Succeeded)
-                {
-                    throw new Exception(
-                        "Failed to create admin user: " +
-                        string.Join(",", result.Errors.Select(e => e.Description))
-                    );
-                }
-
-                await userManager.AddToRoleAsync(adminUser, "Admin");
+                await db.SaveChangesAsync();
             }
         }
     }

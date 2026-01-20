@@ -9,13 +9,11 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173") // ✅ Your React app
+        policy.WithOrigins("http://localhost:5173")
               .AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials();
+              .AllowAnyMethod();
     });
 });
-
 
 builder.Services.AddAuthentication("Bearer")
     .AddJwtBearer("Bearer", options =>
@@ -36,13 +34,14 @@ builder.Services.AddAuthentication("Bearer")
     });
 
 builder.Services.AddAuthorization();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
-builder.Services.AddAuthorization();
+
 builder.Services.AddDbContext<AuthDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 builder.Services.AddControllers();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
 var app = builder.Build();
 
 app.UseCors("AllowFrontend");
@@ -52,44 +51,10 @@ app.MapControllers();
 app.UseSwagger();
 app.UseSwaggerUI();
 
-
-
-
-//app.MapPost("/api/auth/login", ([FromBody] LoginModel login) =>
-//{
-//    if (login.Email == "admin" && login.Password == "password")
-//    {
-//        var claims = new[]
-//        {
-//            new Claim(ClaimTypes.Email, login.Email),
-//            new Claim(ClaimTypes.Role, "Admin")
-//        };
-//        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("SuperSecretKey_1234567890123456789012"));
-//        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-//        var token = new JwtSecurityToken(
-//            issuer: "AnnapurnaJewellers",
-//            audience: "AnnapurnaUsers",
-//            claims: claims,
-//            expires: DateTime.Now.AddHours(1),
-//            signingCredentials: creds
-//        );
-
-//        var tokenString = new JwtSecurityTokenHandler().WriteToken(token);
-//        return Results.Ok(new { token = tokenString });
-//    }
-
-//    return Results.Unauthorized();
-//});
-
-
+// ✅ SEED ADMIN
 using (var scope = app.Services.CreateScope())
 {
-    var services = scope.ServiceProvider;
-    await UserSeeder.SeedAdminAsync(services);
+    await UserSeeder.SeedAdminAsync(scope.ServiceProvider);
 }
 
 app.Run();
-
-
-record LoginModel(string Email, string Password);
