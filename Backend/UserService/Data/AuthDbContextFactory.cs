@@ -10,13 +10,17 @@ namespace UserService.Data
     {
         public AuthDbContext CreateDbContext(string[] args)
         {
-            var config = new ConfigurationBuilder()
-                .SetBasePath(Directory.GetCurrentDirectory())
+            var optionsBuilder = new DbContextOptionsBuilder<AuthDbContext>();
+
+            // Load config from appsettings.json
+            IConfigurationRoot configuration = new ConfigurationBuilder()
+                .SetBasePath(Directory.GetCurrentDirectory()) // Important!
                 .AddJsonFile("appsettings.json")
                 .Build();
 
-            var optionsBuilder = new DbContextOptionsBuilder<AuthDbContext>();
-            //optionsBuilder.usenpgsq(config.GetConnectionString("AuthConnection"));
+            var connectionString = configuration.GetConnectionString("DefaultConnection");
+
+            optionsBuilder.UseNpgsql(connectionString);
 
             return new AuthDbContext(optionsBuilder.Options);
         }
