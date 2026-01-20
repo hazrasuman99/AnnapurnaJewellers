@@ -33,6 +33,8 @@ builder.Services.AddHttpClient("ImageService", (sp, client) =>
     client.BaseAddress = new Uri(config["Services:ImageService"]!);
 });
 
+builder.Services.AddScoped<PriceRefreshService>();
+
 // -------------------- DATABASE --------------------
 builder.Services.AddDbContext<ProductDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"))
@@ -145,41 +147,33 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
     CreateVariantRequest req,
     ProductDbContext db) =>
 {
-    // 1️⃣ Validate product
-    var productExists = await db.Products.AnyAsync(p => p.Id == productId);
-    if (!productExists)
+    var product = await db.Products.FindAsync(productId);
+    if (product == null)
         return Results.NotFound("Product not found");
 
-    // 2️⃣ Load MetalPurity
     var purity = await db.MetalPurities
-        .Include(mp => mp.Metal)
-        .FirstOrDefaultAsync(mp => mp.Id == req.MetalPurityId);
+        .Include(p => p.Metal)
+        .FirstOrDefaultAsync(p => p.Id == req.MetalPurityId);
 
     if (purity == null)
         return Results.NotFound("Metal purity not found");
 
-    // 3️⃣ Load latest MarketRate for this purity
-    var marketRate = await db.MarketRates
-        .Where(mr => mr.MetalPurityId == purity.Id)
-        .OrderByDescending(mr => mr.UpdatedAt)
-        .FirstOrDefaultAsync();
+    var rate = await db.MarketRates
+        .FirstOrDefaultAsync(r => r.MetalPurityId == req.MetalPurityId);
 
-    if (marketRate == null)
-        return Results.Problem("Market rate not available");
+    if (rate == null)
+        return Results.BadRequest("Market rate not set for this purity");
 
-    // 4️⃣ Create variant
     var variant = new ProductVariant
     {
         Id = Guid.NewGuid(),
         ProductId = productId,
-        MetalPurityId = purity.Id,
+        MetalPurityId = req.MetalPurityId,
         WeightInGrams = req.WeightInGrams,
         MakingChargePerGram = req.MakingChargePerGram
     };
 
-    // 5️⃣ Calculate final price (purity-aware)
-    variant.FinalPrice =
-        PriceCalculator.Calculate(variant, marketRate);
+    variant.FinalPrice = PriceCalculator.Calculate(variant, rate);
 
     db.ProductVariants.Add(variant);
     await db.SaveChangesAsync();
@@ -190,6 +184,51 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
 
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+
+app.MapPost("/api/market-rates", async (
+    UpsertMarketRateRequest req,
+    ProductDbContext db,
+    PriceRefreshService priceRefreshService) =>
+{
+    var purity = await db.MetalPurities
+        .FirstOrDefaultAsync(p => p.Id == req.MetalPurityId);
+
+    if (purity == null)
+        return Results.NotFound("Metal purity not found");
+
+    var rate = await db.MarketRates
+        .FirstOrDefaultAsync(r => r.MetalPurityId == req.MetalPurityId);
+
+    if (rate == null)
+    {
+        rate = new MarketRate
+        {
+            Id = Guid.NewGuid(),
+            MetalPurityId = req.MetalPurityId,
+            PricePerGram = req.PricePerGram,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        db.MarketRates.Add(rate);
+    }
+    else
+    {
+        rate.PricePerGram = req.PricePerGram;
+        rate.UpdatedAt = DateTime.UtcNow;
+    }
+
+    await db.SaveChangesAsync();
+
+    // 🔁 Refresh dependent variant prices
+    await priceRefreshService
+        .RefreshPricesForPurityAsync(rate.MetalPurityId);
+
+    return Results.Ok(rate);
+
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
 
 
 
@@ -222,4 +261,10 @@ record CreateVariantRequest(
     decimal WeightInGrams,
     decimal MakingChargePerGram
 );
+
+record UpsertMarketRateRequest(
+    Guid MetalPurityId,
+    decimal PricePerGram
+);
+
 
