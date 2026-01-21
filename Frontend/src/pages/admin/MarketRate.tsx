@@ -13,7 +13,6 @@ export default function MarketRate() {
   // Replace this with actual ID from DB
   const BASE_24K_PURITY_ID = "f73946fc-8267-46c9-a857-0cb00f8dc918";
 
-
   async function handleSubmit() {
     if (!price) {
       setMessage("Please enter price per gram");
@@ -29,7 +28,7 @@ export default function MarketRate() {
       setLoading(true);
       setMessage("");
 
-      const res = await fetch(`${API_BASE}/api/market-rates/base`, {
+      const res = await fetch(`${API_BASE}/api/admin/market-rates/base`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

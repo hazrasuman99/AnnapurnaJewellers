@@ -6,6 +6,9 @@ import About from "../pages/About";
 import Contact from "../pages/Contact";
 
 // Admin page (we will create this next)
+import AdminRoute from "./AdminRoute";
+import CreateProduct from "../pages/admin/CreateProduct";
+import AdminDashboard from "../pages/admin/AdminDashboard";
 import MarketRate from "../pages/admin/MarketRate";
 
 export default function AppRoutes() {
@@ -18,7 +21,11 @@ export default function AppRoutes() {
       <Route path="/contact" element={<Contact />} />
 
       {/* Admin routes (flat for now) */}
-      <Route path="/admin/market-rate" element={<MarketRate />} />
+      <Route path="/admin" element={<AdminRoute />}>
+        <Route index element={<AdminDashboard />} />
+        <Route path="create-product" element={<CreateProduct />} />
+        <Route path="market-rate" element={<MarketRate />} />
+      </Route>
     </Routes>
   );
 }

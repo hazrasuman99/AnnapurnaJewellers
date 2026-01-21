@@ -65,22 +65,7 @@ namespace ProductService.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("Color")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("MetalCategory")
-                        .IsRequired()
-                        .HasColumnType("text");
-
                     b.Property<string>("Name")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<decimal>("PricePerGram")
-                        .HasColumnType("numeric");
-
-                    b.Property<string>("Purity")
                         .IsRequired()
                         .HasColumnType("text");
 
@@ -98,6 +83,9 @@ namespace ProductService.Migrations
                     b.Property<Guid>("MetalId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("MetalId1")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -108,6 +96,8 @@ namespace ProductService.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("MetalId");
+
+                    b.HasIndex("MetalId1");
 
                     b.ToTable("MetalPurities");
                 });
@@ -205,6 +195,10 @@ namespace ProductService.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("ProductService.Models.Metal", null)
+                        .WithMany("Purities")
+                        .HasForeignKey("MetalId1");
+
                     b.Navigation("Metal");
                 });
 
@@ -252,6 +246,11 @@ namespace ProductService.Migrations
             modelBuilder.Entity("ProductService.Models.Category", b =>
                 {
                     b.Navigation("Products");
+                });
+
+            modelBuilder.Entity("ProductService.Models.Metal", b =>
+                {
+                    b.Navigation("Purities");
                 });
 
             modelBuilder.Entity("ProductService.Models.Product", b =>

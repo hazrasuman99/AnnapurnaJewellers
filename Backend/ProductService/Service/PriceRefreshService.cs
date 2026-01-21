@@ -19,47 +19,40 @@ namespace ProductService.Service
         /// </summary>
         public async Task RefreshPricesForBasePurityAsync(Guid basePurityId)
         {
-            // 1️⃣ Resolve base purity + metal
             var basePurity = await _db.MetalPurities
+                .Include(p => p.Metal)
                 .FirstOrDefaultAsync(p => p.Id == basePurityId);
 
             if (basePurity == null)
                 return;
 
+            // 🔒 HARD GUARD: ONLY GOLD IS DERIVED
+            if (basePurity.Metal.Name != "Gold")
+                return;
+
             var metalId = basePurity.MetalId;
 
-            // 2️⃣ Get all purities of this metal
+            // All purities of GOLD
             var purityIds = await _db.MetalPurities
                 .Where(p => p.MetalId == metalId)
                 .Select(p => p.Id)
                 .ToListAsync();
 
-            // 3️⃣ Load market rates for all purities
             var rates = await _db.MarketRates
                 .Where(r => purityIds.Contains(r.MetalPurityId))
                 .ToListAsync();
 
-            if (!rates.Any())
-                return;
-
-            // 4️⃣ Load all affected variants
             var variants = await _db.ProductVariants
                 .Where(v => purityIds.Contains(v.MetalPurityId))
                 .ToListAsync();
 
-            // 5️⃣ Recalculate prices
             foreach (var variant in variants)
             {
-                var rate = rates
-                    .FirstOrDefault(r => r.MetalPurityId == variant.MetalPurityId);
-
-                if (rate == null)
-                    continue;
-
-                variant.FinalPrice = PriceCalculator.Calculate(variant, rate);
+                variant.FinalPrice = PriceCalculator.Calculate(_db, variant);
             }
 
             await _db.SaveChangesAsync();
         }
+
     }
 }

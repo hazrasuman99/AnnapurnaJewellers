@@ -1,10 +1,11 @@
 import React, { useState } from "react";
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { BrowserRouter as Router } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import LoginModal from "./components/LoginModal";
 import SignUpModal from "./components/SignUpModal";
 import ForgotPasswordModal from "./components/ForgotPasswordModal";
 import AppRoutes from "./routes";
+import { AuthProvider } from "./contexts/AuthContext";
 
 // import { GoogleOAuthProvider } from "@react-oauth/google";
 
@@ -15,33 +16,37 @@ function App() {
 
   return (
     // <GoogleOAuthProvider clientId="your-client-id-here">
-    <Router>
-      <Navbar
-        onLoginClick={() => setShowLoginModal(true)}
-        onSignUpClick={() => setShowSignUpModal(true)}
-      />
+    <AuthProvider>
+      <Router>
+        <Navbar
+          onLoginClick={() => setShowLoginModal(true)}
+          onSignUpClick={() => setShowSignUpModal(true)}
+        />
 
-      {/* Centralized routing */}
-      <AppRoutes />
+        {/* 🔑 Centralized routing (Admin/User handled inside AppRoutes) */}
+        <AppRoutes />
 
-      {/* Modals */}
-      <LoginModal
-        show={showLoginModal}
-        onClose={() => setShowLoginModal(false)}
-        onForgotPasswordClick={() => {
-          setShowLoginModal(false);
-          setTimeout(() => setShowForgotPasswordModal(true), 300);
-        }}
-      />
-      <SignUpModal
-        show={showSignUpModal}
-        onClose={() => setShowSignUpModal(false)}
-      />
-      <ForgotPasswordModal
-        show={showForgotPasswordModal}
-        onClose={() => setShowForgotPasswordModal(false)}
-      />
-    </Router>
+        {/* 🔐 Auth Modals */}
+        <LoginModal
+          show={showLoginModal}
+          onClose={() => setShowLoginModal(false)}
+          onForgotPasswordClick={() => {
+            setShowLoginModal(false);
+            setTimeout(() => setShowForgotPasswordModal(true), 300);
+          }}
+        />
+
+        <SignUpModal
+          show={showSignUpModal}
+          onClose={() => setShowSignUpModal(false)}
+        />
+
+        <ForgotPasswordModal
+          show={showForgotPasswordModal}
+          onClose={() => setShowForgotPasswordModal(false)}
+        />
+      </Router>
+    </AuthProvider>
     // </GoogleOAuthProvider>
   );
 }

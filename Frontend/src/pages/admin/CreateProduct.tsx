@@ -1,0 +1,313 @@
+import React, { useEffect, useRef, useState } from "react";
+import VariantForm, {
+  ProductVariantInput,
+} from "../../components/admin/VariantForm";
+
+/* ---------- Types ---------- */
+
+interface ProductInput {
+  name: string;
+  description: string;
+  categoryId: string;
+}
+
+interface Category {
+  id: string;
+  name: string;
+}
+
+interface Metal {
+  id: string;
+  name: string;
+}
+
+interface Purity {
+  id: string;
+  name: string;
+}
+
+const API_BASE = "http://localhost:5001"; // ProductService
+
+/* ---------- Component ---------- */
+
+export default function CreateProduct() {
+  /* ---------- Master data ---------- */
+
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [metals, setMetals] = useState<Metal[]>([]);
+  const [puritiesByMetal, setPuritiesByMetal] = useState<
+    Record<string, Purity[]>
+  >({});
+
+  /* ---------- Product state ---------- */
+
+  const [product, setProduct] = useState<ProductInput>({
+    name: "",
+    description: "",
+    categoryId: "",
+  });
+
+  const [variants, setVariants] = useState<ProductVariantInput[]>([]);
+  const [images, setImages] = useState<File[]>([]);
+  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
+
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  /* ---------- Fetch master data (cached) ---------- */
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/master/categories`)
+      .then((r) => r.json())
+      .then(setCategories);
+
+    fetch(`${API_BASE}/api/master/metals`)
+      .then((r) => r.json())
+      .then(setMetals);
+  }, []);
+
+  async function loadPurities(metalId: string) {
+    if (puritiesByMetal[metalId]) return;
+
+    const res = await fetch(
+      `${API_BASE}/api/master/metals/${metalId}/purities`,
+    );
+    const data = await res.json();
+
+    setPuritiesByMetal((prev) => ({
+      ...prev,
+      [metalId]: data,
+    }));
+  }
+
+  /* ---------- Guards ---------- */
+
+  const canAddVariant =
+    product.name.trim() && product.description.trim() && product.categoryId;
+
+  /* ---------- Variant handlers ---------- */
+
+  function addVariant() {
+    if (!canAddVariant) {
+      setError("Fill product name, description and category first");
+      return;
+    }
+
+    setError("");
+    setVariants((prev) => [
+      ...prev,
+      {
+        metalId: "",
+        purityId: "",
+        weightInGrams: 0,
+        makingChargePerGram: 0,
+      },
+    ]);
+  }
+
+  function updateVariant(index: number, updated: ProductVariantInput) {
+    setVariants((prev) => {
+      const copy = [...prev];
+      copy[index] = updated;
+      return copy;
+    });
+  }
+
+  function removeVariant(index: number) {
+    setVariants((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  /* ---------- Image handlers ---------- */
+
+  function handleImagesSelected(files: FileList | null) {
+    if (!files) return;
+
+    const newFiles = Array.from(files);
+    const newPreviews = newFiles.map((f) => URL.createObjectURL(f));
+
+    setImages((prev) => [...prev, ...newFiles]);
+    setImagePreviews((prev) => [...prev, ...newPreviews]);
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
+
+  function removeImage(index: number) {
+    URL.revokeObjectURL(imagePreviews[index]);
+    setImages((prev) => prev.filter((_, i) => i !== index));
+    setImagePreviews((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  /* ---------- Submit ---------- */
+
+  async function handleSubmit() {
+    setError("");
+    setSuccess("");
+
+    if (!product.name || !product.description || !product.categoryId) {
+      setError("Product details are incomplete");
+      return;
+    }
+
+    if (variants.length === 0) {
+      setError("Add at least one variant");
+      return;
+    }
+
+    if (images.length === 0) {
+      setError("Add at least one product image");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+
+      const token = localStorage.getItem("token");
+      if (!token) {
+        setError("Admin not logged in");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("product", JSON.stringify(product));
+      formData.append("variants", JSON.stringify(variants));
+      images.forEach((img) => formData.append("files", img));
+
+      const res = await fetch(`${API_BASE}/api/admin/products`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+
+      if (!res.ok) throw new Error(await res.text());
+
+      setSuccess("✅ Product created successfully");
+      setProduct({ name: "", description: "", categoryId: "" });
+      setVariants([]);
+      setImages([]);
+      setImagePreviews([]);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  /* ---------- Render ---------- */
+
+  return (
+    <div className="max-w-4xl mx-auto p-6">
+      <h1 className="text-3xl font-bold text-yellow-700 mb-6">
+        Create Product
+      </h1>
+
+      {/* Product Info */}
+      <div className="space-y-4 mb-8">
+        <input
+          className="border p-2 w-full rounded"
+          placeholder="Product name"
+          value={product.name}
+          onChange={(e) => setProduct({ ...product, name: e.target.value })}
+        />
+
+        <textarea
+          className="border p-2 w-full rounded"
+          placeholder="Description"
+          value={product.description}
+          onChange={(e) =>
+            setProduct({ ...product, description: e.target.value })
+          }
+        />
+
+        <select
+          className="border p-2 w-full rounded"
+          value={product.categoryId}
+          onChange={(e) =>
+            setProduct({ ...product, categoryId: e.target.value })
+          }
+        >
+          <option value="">Select category</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Variants */}
+      <div className="mb-8">
+        <div className="flex justify-between mb-4">
+          <h2 className="text-xl font-semibold">Variants</h2>
+          <button
+            type="button"
+            onClick={addVariant}
+            className="bg-yellow-600 text-white px-4 py-2 rounded"
+          >
+            + Add Variant
+          </button>
+        </div>
+
+        {variants.map((v, i) => (
+          <VariantForm
+            key={i}
+            index={i}
+            variant={v}
+            metals={metals}
+            puritiesByMetal={puritiesByMetal}
+            loadPurities={loadPurities}
+            onChange={updateVariant}
+            onRemove={removeVariant}
+          />
+        ))}
+      </div>
+
+      {/* Images */}
+      <div className="mb-8">
+        <label className="bg-gray-200 px-4 py-2 rounded cursor-pointer">
+          Select Images
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => handleImagesSelected(e.target.files)}
+          />
+        </label>
+
+        {imagePreviews.length > 0 && (
+          <div className="grid grid-cols-4 gap-4 mt-4">
+            {imagePreviews.map((src, i) => (
+              <div key={i} className="relative border rounded p-2">
+                <img src={src} className="h-24 w-full object-cover rounded" />
+                <button
+                  type="button"
+                  onClick={() => removeImage(i)}
+                  className="absolute top-1 right-1 bg-red-600 text-white text-xs px-2 py-1 rounded"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button
+        onClick={handleSubmit}
+        disabled={submitting}
+        className="bg-yellow-700 text-white px-6 py-3 rounded"
+      >
+        {submitting ? "Creating..." : "Create Product"}
+      </button>
+
+      {error && <p className="text-red-600 mt-4">{error}</p>}
+      {success && <p className="text-green-600 mt-4">{success}</p>}
+    </div>
+  );
+}

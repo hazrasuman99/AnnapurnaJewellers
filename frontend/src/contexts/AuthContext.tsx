@@ -1,40 +1,45 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, ReactNode } from "react";
+
+export type UserRole = "Admin" | "Customer";
 
 interface AuthContextType {
-  isAuthenticated: boolean;
   token: string | null;
-  login: (token: string) => void;
+  role: UserRole | null;
+  isAuthenticated: boolean;
+  login: (token: string, role: UserRole) => void;
   logout: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(
+    localStorage.getItem("token"),
+  );
+  const [role, setRole] = useState<UserRole | null>(
+    localStorage.getItem("role") as UserRole | null,
+  );
 
-  // Restore token on refresh
-  useEffect(() => {
-    const savedToken = localStorage.getItem("token");
-    if (savedToken) {
-      setToken(savedToken);
-    }
-  }, []);
-
-  const login = (jwtToken: string) => {
-    localStorage.setItem("token", jwtToken);
-    setToken(jwtToken);
+  const login = (token: string, role: UserRole) => {
+    setToken(token);
+    setRole(role);
+    localStorage.setItem("token", token);
+    localStorage.setItem("role", role);
   };
 
   const logout = () => {
-    localStorage.removeItem("token");
     setToken(null);
+    setRole(null);
+    localStorage.removeItem("token");
+    localStorage.removeItem("role");
   };
 
   return (
     <AuthContext.Provider
       value={{
-        isAuthenticated: !!token,
         token,
+        role,
+        isAuthenticated: !!token,
         login,
         logout,
       }}
