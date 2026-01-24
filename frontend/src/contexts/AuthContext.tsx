@@ -1,12 +1,26 @@
-import { createContext, useContext, useState, ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  ReactNode,
+} from "react";
+import api from "../utils/axios";
 
 export type UserRole = "Admin" | "Customer";
 
+export interface AuthUser {
+  id: string;
+  name: string;
+  role: UserRole;
+}
+
 interface AuthContextType {
   token: string | null;
-  role: UserRole | null;
+  user: AuthUser | null;
   isAuthenticated: boolean;
-  login: (token: string, role: UserRole) => void;
+  isLoading: boolean;
+  login: (token: string, user: AuthUser) => void;
   logout: () => void;
 }
 
@@ -16,30 +30,69 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [token, setToken] = useState<string | null>(
     localStorage.getItem("token"),
   );
-  const [role, setRole] = useState<UserRole | null>(
-    localStorage.getItem("role") as UserRole | null,
+  const [user, setUser] = useState<AuthUser | null>(
+    localStorage.getItem("user")
+      ? JSON.parse(localStorage.getItem("user") as string)
+      : null,
   );
+  const [isLoading, setIsLoading] = useState(true);
 
-  const login = (token: string, role: UserRole) => {
-    setToken(token);
-    setRole(role);
+  /* ---------------- LOGIN ---------------- */
+
+  const login = (token: string, user: AuthUser) => {
     localStorage.setItem("token", token);
-    localStorage.setItem("role", role);
+    localStorage.setItem("user", JSON.stringify(user));
+    setToken(token);
+    setUser(user);
   };
+
+  /* ---------------- LOGOUT ---------------- */
 
   const logout = () => {
-    setToken(null);
-    setRole(null);
     localStorage.removeItem("token");
-    localStorage.removeItem("role");
+    localStorage.removeItem("user");
+    setToken(null);
+    setUser(null);
   };
+
+  /* ---------------- RESTORE SESSION ---------------- */
+
+  useEffect(() => {
+    const restore = async () => {
+      const storedToken = localStorage.getItem("token");
+      if (!storedToken) {
+        setIsLoading(false);
+        return;
+      }
+
+      try {
+        const res = await api.get("/auth/me");
+        const restoredUser: AuthUser = {
+          id: res.data.id,
+          name: res.data.name,
+          role: res.data.role as UserRole,
+        };
+
+        setUser(restoredUser);
+        setToken(storedToken);
+        localStorage.setItem("user", JSON.stringify(restoredUser));
+      } catch {
+        logout();
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    restore();
+  }, []);
 
   return (
     <AuthContext.Provider
       value={{
         token,
-        role,
+        user,
         isAuthenticated: !!token,
+        isLoading,
         login,
         logout,
       }}
@@ -49,10 +102,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   );
 };
 
+/* ---------------- HOOK ---------------- */
+
 export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
     throw new Error("useAuth must be used within AuthProvider");
   }
-  return context;
+  return ctx;
 };

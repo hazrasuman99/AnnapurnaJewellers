@@ -7,6 +7,7 @@ using ProductService.Data;
 using ProductService.DTOs;
 using ProductService.Models;
 using ProductService.Service;
+using System;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -29,23 +30,27 @@ builder.Services.AddCors(options =>
 
 
 // -------------------- AUTH --------------------
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
+            ValidIssuer = "UserService",
+
             ValidateAudience = true,
+            ValidAudience = "ProductService",
+
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
-
-            ValidIssuer = builder.Configuration["Jwt:Issuer"],
-            ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!)
+                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"])
             )
         };
     });
+
+
 
 
 builder.Services.AddAuthorization();
@@ -110,7 +115,7 @@ var app = builder.Build();
 
 app.UseSwagger();
 app.UseSwaggerUI();
-
+app.UseRouting();
 app.UseCors("AllowFrontend");
 app.UseAuthentication();
 app.UseAuthorization();
@@ -259,80 +264,92 @@ app.MapPost("/api/admin/products", async (
 ) =>
 {
     if (!request.HasFormContentType)
-        return Results.BadRequest("Multipart form-data required");
+        return Results.BadRequest("multipart/form-data required");
 
     var form = await request.ReadFormAsync();
 
     var productJson = form["product"].FirstOrDefault();
     var variantsJson = form["variants"].FirstOrDefault();
+    var primaryFlags = form["isPrimary"].ToList();
     var files = form.Files;
 
-    if (string.IsNullOrEmpty(productJson) || string.IsNullOrEmpty(variantsJson))
-        return Results.BadRequest("Product or variants missing");
+    if (string.IsNullOrWhiteSpace(productJson))
+        return Results.BadRequest("Product missing");
 
-    var productDto =
-    JsonSerializer.Deserialize<CreateProductDto>(
+    if (string.IsNullOrWhiteSpace(variantsJson))
+        return Results.BadRequest("Variants missing");
+
+    if (files.Count == 0)
+        return Results.BadRequest("At least one image required");
+
+    var productDto = JsonSerializer.Deserialize<CreateProductDto>(
         productJson,
-        new JsonSerializerOptions
-        {
-            PropertyNameCaseInsensitive = true
-        });
+        new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+    );
 
-    var variantDtos =
-        JsonSerializer.Deserialize<List<CreateProductVariantDto>>(
-            variantsJson,
-            new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
+    var variantDtos = JsonSerializer.Deserialize<List<CreateProductVariantDto>>(
+        variantsJson,
+        new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+    );
 
-    var productData = new Product
-    {
-        Id = Guid.NewGuid(),
-        Name = productDto.Name,
-        Description = productDto.Description,
-        CategoryId = productDto.CategoryId
-    };
-    var variantsData = new List<ProductVariant>();
-    foreach (var v in variantDtos)
-    {
-        variantsData.Add(new ProductVariant
-        {
-            Id = Guid.NewGuid(),
-            ProductId = productData.Id,
-            MetalPurityId = v.PurityId,
-            WeightInGrams = v.WeightInGrams,
-            MakingChargePerGram = v.MakingChargePerGram
-        });
-    }
+    if (productDto == null || variantDtos == null || variantDtos.Count == 0)
+        return Results.BadRequest("Invalid payload");
 
-
-
-    if (productData == null || variantsData == null)
-        return Results.BadRequest("Invalid JSON");
-
-    using var transaction = await db.Database.BeginTransactionAsync();
+    using var tx = await db.Database.BeginTransactionAsync();
 
     try
     {
-        productData.Id = Guid.NewGuid();
-        db.Products.Add(productData);
+        /* ---------------- Product ---------------- */
 
-        foreach (var variant in variantsData)
+        var product = new Product
         {
-            variant.Id = Guid.NewGuid();
-            variant.ProductId = productData.Id;
+            Id = Guid.NewGuid(),
+            Name = productDto.Name.Trim(),
+            Description = productDto.Description.Trim(),
+            CategoryId = productDto.CategoryId
+        };
 
-            // ✅ SINGLE SOURCE OF TRUTH FOR PRICING
+        db.Products.Add(product);
+
+        /* ---------------- Variants ---------------- */
+
+        foreach (var dto in variantDtos)
+        {
+            var variant = new ProductVariant
+            {
+                Id = Guid.NewGuid(),
+                ProductId = product.Id,
+                MetalPurityId = dto.PurityId,
+                WeightInGrams = dto.WeightInGrams,
+                MakingChargePerGram = dto.MakingChargePerGram
+            };
+
+            // ✅ price comes ONLY from DB + calculation
             variant.FinalPrice = PriceCalculator.Calculate(db, variant);
 
             db.ProductVariants.Add(variant);
         }
 
-        var client = httpClientFactory.CreateClient("ImageService");
+        /* ---------------- Images ---------------- */
 
-        foreach (var file in files)
+        var imageClient = httpClientFactory.CreateClient("ImageService");
+
+        bool hasPrimary =
+            primaryFlags.Any(x => bool.TryParse(x, out var b) && b);
+
+        for (int i = 0; i < files.Count; i++)
         {
+            var file = files[i];
+
+            bool isPrimary =
+                i < primaryFlags.Count &&
+                bool.TryParse(primaryFlags[i], out var flag) &&
+                flag;
+
+            // fallback: ensure exactly one primary
+            if (!hasPrimary && i == 0)
+                isPrimary = true;
+
             using var content = new MultipartFormDataContent();
             content.Add(
                 new StreamContent(file.OpenReadStream()),
@@ -340,40 +357,45 @@ app.MapPost("/api/admin/products", async (
                 file.FileName
             );
 
-            var response = await client.PostAsync("/api/images", content);
+            var response = await imageClient.PostAsync("/api/images", content);
+
             if (!response.IsSuccessStatusCode)
                 throw new Exception("Image upload failed");
 
-            var result =
+            var upload =
                 await response.Content.ReadFromJsonAsync<ImageUploadResponse>();
 
             db.ProductImages.Add(new ProductImage
             {
                 Id = Guid.NewGuid(),
-                ProductId = productData.Id,
-                ImageUrl = result!.Url
+                ProductId = product.Id,
+                ImageUrl = upload!.Url,
+                IsPrimary = isPrimary
             });
         }
 
+        /* ---------------- Commit ---------------- */
+
         await db.SaveChangesAsync();
-        await transaction.CommitAsync();
+        await tx.CommitAsync();
 
         return Results.Ok(new
         {
-            productId = productData.Id,
+            productId = product.Id,
             message = "Product created successfully"
         });
     }
     catch (Exception ex)
     {
-        await transaction.RollbackAsync();
+        await tx.RollbackAsync();
         return Results.Problem(ex.Message);
     }
 
 })
-.RequireAuthorization(policy => policy.RequireRole("Admin"))
+.RequireAuthorization(p => p.RequireRole("Admin"))
 .Accepts<IFormFile>("multipart/form-data")
 .DisableAntiforgery();
+
 
 app.MapGet("/api/master/categories", async (ProductDbContext db) =>
 {
@@ -416,6 +438,81 @@ async (Guid metalId, ProductDbContext db) =>
     return data;
 });
 
+app.MapPost("/api/admin/metals", async (
+    CreateMetalRequest request,
+    ProductDbContext db) =>
+{
+    var name = request.Name.Trim();
+
+    var exists = await db.Metals
+        .AnyAsync(m => m.Name.ToLower() == name.ToLower());
+
+    if (exists)
+        return Results.BadRequest("Metal already exists");
+
+    db.Metals.Add(new Metal
+    {
+        Id = Guid.NewGuid(),
+        Name = name
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
+
+
+app.MapPost("/api/admin/metals/{metalId}/purities", async (
+    Guid metalId,
+    CreateMetalPurityRequest request,
+    ProductDbContext db) =>
+{
+    var name = request.Name.Trim();
+
+    var metalExists = await db.Metals.AnyAsync(m => m.Id == metalId);
+    if (!metalExists)
+        return Results.NotFound("Metal not found");
+
+    var exists = await db.MetalPurities.AnyAsync(mp =>
+        mp.MetalId == metalId &&
+        mp.Name.ToLower() == name.ToLower());
+
+    if (exists)
+        return Results.BadRequest("Purity already exists for this metal");
+
+    db.MetalPurities.Add(new MetalPurity
+    {
+        Id = Guid.NewGuid(),
+        MetalId = metalId,
+        Name = name,
+        PurityFactor = request.PurityFactor
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
+
+app.MapPost("/api/admin/categories", async (
+    CreateCategoryRequest request,
+    ProductDbContext db) =>
+{
+    var name = request.Name.Trim();
+
+    var exists = await db.Categories
+        .AnyAsync(c => c.Name.ToLower() == name.ToLower());
+
+    if (exists)
+        return Results.BadRequest("Category already exists");
+
+    db.Categories.Add(new Category
+    {
+        Id = Guid.NewGuid(),
+        Name = name
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
+
 
 
 // -------------------- SEED (DEV ONLY) --------------------
@@ -427,6 +524,14 @@ if (app.Environment.IsDevelopment())
 app.Run();
 
 // -------------------- LOCAL RECORDS --------------------
+
+record CreateMetalRequest(string Name);
+record CreateCategoryRequest(string Name);
+record CreateMetalPurityRequest(
+    string Name,
+    decimal PurityFactor
+);
+
 record ImageUploadResponse(string Url);
 
 record CreateProductRequest(

@@ -2,7 +2,12 @@ import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 
 export default function AdminRoute() {
-  const { isAuthenticated, role } = useAuth();
+  const { isAuthenticated, user, isLoading } = useAuth();
+
+  // Wait until auth is restored
+  if (isLoading) {
+    return null; // or a spinner later
+  }
 
   // Not logged in
   if (!isAuthenticated) {
@@ -10,10 +15,10 @@ export default function AdminRoute() {
   }
 
   // Logged in but not admin
-  if (role !== "Admin") {
+  if (user?.role !== "Admin") {
     return <Navigate to="/" replace />;
   }
 
-  // ✅ THIS IS THE KEY LINE
+  // Authorized admin → render nested routes
   return <Outlet />;
 }

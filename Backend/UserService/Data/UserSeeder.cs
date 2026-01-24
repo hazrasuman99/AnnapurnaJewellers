@@ -16,11 +16,22 @@ namespace UserService.Data
             {
                 db.Users.Add(new User
                 {
+                    Id = Guid.NewGuid(),
                     Email = "admin@annapurna.com",
                     Password = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
                     Role = "Admin"
                 });
 
+                await db.SaveChangesAsync();
+            }
+            if (!db.SiteConfig.Any())
+            {
+                db.SiteConfig.Add(new SiteConfig
+                {
+                    Id = Guid.NewGuid(),
+                    ExperienceMode = "default",
+                    UpdatedAt = DateTime.UtcNow
+                });
                 await db.SaveChangesAsync();
             }
         }

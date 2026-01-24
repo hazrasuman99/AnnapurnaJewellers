@@ -1,51 +1,88 @@
-import { useState } from "react";
-import MarketRateModal from "../../components/admin/MarketRateModal";
-import CreateProductModal from "../../components/admin/CreateProductModal";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+
+type ExperienceMode = "default" | "festive" | "winter" | "occasion";
+const API_BASE = "http://localhost:5002";
 
 export default function AdminDashboard() {
-  const [showMarketRate, setShowMarketRate] = useState(false);
-  const [showCreateProduct, setShowCreateProduct] = useState(false);
+  const [liveMode, setLiveMode] = useState<ExperienceMode>("default");
+  const [error, setError] = useState<string | null>(null);
+
+  /* --------------------------------
+     Load LIVE mode (read-only)
+     -------------------------------- */
+  useEffect(() => {
+    fetch(`${API_BASE}/api/site/experience`)
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load experience");
+        return res.json();
+      })
+      .then((data) => {
+        if (data?.mode) {
+          setLiveMode(data.mode);
+        }
+      })
+      .catch(() => {
+        setError("⚠️ Failed to load site experience");
+      });
+  }, []);
 
   return (
-    <div className="max-w-6xl mx-auto p-6">
-      <h1 className="text-3xl font-bold text-yellow-700 mb-6">
-        Admin Dashboard
-      </h1>
+    <div className="max-w-5xl mx-auto p-6 space-y-8">
+      <h1 className="text-2xl font-bold text-gray-800">Admin Dashboard</h1>
 
-      <div className="grid grid-cols-2 gap-6">
-        {/* Market Rates */}
-        <button
-          onClick={() => setShowMarketRate(true)}
-          className="p-6 border rounded-lg shadow hover:bg-gray-50 text-left"
-        >
-          <h2 className="text-xl font-semibold mb-2">Market Rates</h2>
-          <p className="text-sm text-gray-600">
-            Update gold, silver & diamond prices
-          </p>
-        </button>
+      {/* --------------------------------
+         Site Experience (READ ONLY)
+         -------------------------------- */}
+      <div className="bg-white rounded-xl border p-6 space-y-3">
+        <h2 className="text-lg font-semibold text-gray-800">Site Experience</h2>
 
-        {/* Add Product */}
-        <button
-          onClick={() => setShowCreateProduct(true)}
-          className="p-6 border rounded-lg shadow hover:bg-gray-50 text-left"
-        >
-          <h2 className="text-xl font-semibold mb-2">Add Product</h2>
-          <p className="text-sm text-gray-600">
-            Create product with variants & images
-          </p>
-        </button>
+        <p className="text-sm text-gray-600">
+          Current live experience mode applied for all visitors.
+        </p>
+
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-gray-500">Live mode:</span>
+          <span className="font-semibold text-[color:var(--accent)] capitalize">
+            {liveMode}
+          </span>
+        </div>
+
+        {error && <p className="text-sm text-red-600">{error}</p>}
+
+        <div className="pt-3">
+          <Link
+            to="/admin/settings"
+            className="
+              inline-block
+              text-sm
+              text-[color:var(--accent)]
+              hover:underline
+            "
+          >
+            Change experience settings →
+          </Link>
+        </div>
       </div>
 
-      {/* Modals */}
-      <MarketRateModal
-        open={showMarketRate}
-        onClose={() => setShowMarketRate(false)}
-      />
+      {/* --------------------------------
+         Other Admin Areas (OVERVIEW)
+         -------------------------------- */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl border p-5">
+          <h3 className="font-semibold text-gray-800 mb-1">Market Rates</h3>
+          <p className="text-sm text-gray-600">
+            Gold, silver and diamond pricing.
+          </p>
+        </div>
 
-      <CreateProductModal
-        open={showCreateProduct}
-        onClose={() => setShowCreateProduct(false)}
-      />
+        <div className="bg-white rounded-xl border p-5">
+          <h3 className="font-semibold text-gray-800 mb-1">Products</h3>
+          <p className="text-sm text-gray-600">
+            Add and manage jewellery listings.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

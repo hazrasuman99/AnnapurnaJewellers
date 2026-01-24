@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import VariantForm, {
   ProductVariantInput,
 } from "../../components/admin/VariantForm";
@@ -26,7 +26,13 @@ interface Purity {
   name: string;
 }
 
-const API_BASE = "http://localhost:5001"; // ProductService
+interface ImageDraft {
+  file: File;
+  previewUrl: string;
+  isPrimary: boolean;
+}
+
+const API_BASE = "http://localhost:5001";
 
 /* ---------- Component ---------- */
 
@@ -48,8 +54,7 @@ export default function CreateProduct() {
   });
 
   const [variants, setVariants] = useState<ProductVariantInput[]>([]);
-  const [images, setImages] = useState<File[]>([]);
-  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
+  const [images, setImages] = useState<ImageDraft[]>([]);
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -57,16 +62,16 @@ export default function CreateProduct() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  /* ---------- Fetch master data (cached) ---------- */
+  /* ---------- Fetch master data ---------- */
 
   useEffect(() => {
     fetch(`${API_BASE}/api/master/categories`)
       .then((r) => r.json())
-      .then(setCategories);
+      .then((data: Category[]) => setCategories(data));
 
     fetch(`${API_BASE}/api/master/metals`)
       .then((r) => r.json())
-      .then(setMetals);
+      .then((data: Metal[]) => setMetals(data));
   }, []);
 
   async function loadPurities(metalId: string) {
@@ -75,7 +80,7 @@ export default function CreateProduct() {
     const res = await fetch(
       `${API_BASE}/api/master/metals/${metalId}/purities`,
     );
-    const data = await res.json();
+    const data: Purity[] = await res.json();
 
     setPuritiesByMetal((prev) => ({
       ...prev,
@@ -125,21 +130,40 @@ export default function CreateProduct() {
   function handleImagesSelected(files: FileList | null) {
     if (!files) return;
 
-    const newFiles = Array.from(files);
-    const newPreviews = newFiles.map((f) => URL.createObjectURL(f));
+    const newImages: ImageDraft[] = Array.from(files).map((file) => ({
+      file,
+      previewUrl: URL.createObjectURL(file),
+      isPrimary: false,
+    }));
 
-    setImages((prev) => [...prev, ...newFiles]);
-    setImagePreviews((prev) => [...prev, ...newPreviews]);
+    setImages((prev) => {
+      if (!prev.some((i) => i.isPrimary) && newImages.length > 0) {
+        newImages[0].isPrimary = true;
+      }
+      return [...prev, ...newImages];
+    });
+  }
 
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
+  function setPrimaryImage(index: number) {
+    setImages((prev) =>
+      prev.map((img, i) => ({
+        ...img,
+        isPrimary: i === index,
+      })),
+    );
   }
 
   function removeImage(index: number) {
-    URL.revokeObjectURL(imagePreviews[index]);
-    setImages((prev) => prev.filter((_, i) => i !== index));
-    setImagePreviews((prev) => prev.filter((_, i) => i !== index));
+    setImages((prev) => {
+      const removedWasPrimary = prev[index].isPrimary;
+      const updated = prev.filter((_, i) => i !== index);
+
+      if (removedWasPrimary && updated.length > 0) {
+        updated[0].isPrimary = true;
+      }
+
+      return updated;
+    });
   }
 
   /* ---------- Submit ---------- */
@@ -175,7 +199,10 @@ export default function CreateProduct() {
       const formData = new FormData();
       formData.append("product", JSON.stringify(product));
       formData.append("variants", JSON.stringify(variants));
-      images.forEach((img) => formData.append("files", img));
+      images.forEach((img) => {
+        formData.append("images", img.file);
+        formData.append("isPrimary", String(img.isPrimary));
+      });
 
       const res = await fetch(`${API_BASE}/api/admin/products`, {
         method: "POST",
@@ -189,9 +216,9 @@ export default function CreateProduct() {
       setProduct({ name: "", description: "", categoryId: "" });
       setVariants([]);
       setImages([]);
-      setImagePreviews([]);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      if (e instanceof Error) setError(e.message);
+      else setError("Failed to create product");
     } finally {
       setSubmitting(false);
     }
@@ -280,11 +307,27 @@ export default function CreateProduct() {
           />
         </label>
 
-        {imagePreviews.length > 0 && (
+        {images.length > 0 && (
           <div className="grid grid-cols-4 gap-4 mt-4">
-            {imagePreviews.map((src, i) => (
+            {images.map((img, i) => (
               <div key={i} className="relative border rounded p-2">
-                <img src={src} className="h-24 w-full object-cover rounded" />
+                <img
+                  src={img.previewUrl}
+                  className={`h-24 w-full object-cover rounded ${
+                    img.isPrimary ? "ring-2 ring-yellow-500" : ""
+                  }`}
+                />
+
+                {/* ⭐ Primary toggle */}
+                <button
+                  type="button"
+                  onClick={() => setPrimaryImage(i)}
+                  className="absolute bottom-1 left-1 bg-white text-xs px-2 py-1 rounded shadow"
+                >
+                  {img.isPrimary ? "Primary" : "Set Primary"}
+                </button>
+
+                {/* ❌ Remove */}
                 <button
                   type="button"
                   onClick={() => removeImage(i)}

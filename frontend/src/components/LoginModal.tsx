@@ -1,20 +1,11 @@
 import { useEffect, useState } from "react";
-import { useAuth } from "../contexts/AuthContext";
+import api from "../utils/axios";
+import { useAuth, UserRole } from "../contexts/AuthContext";
 
 interface LoginModalProps {
   show: boolean;
   onClose: () => void;
   onForgotPasswordClick: () => void;
-}
-
-// ✅ Explicit role type
-type UserRole = "Admin" | "Customer";
-
-// ✅ JWT decode helper
-function parseJwt(token: string): any {
-  const base64Url = token.split(".")[1];
-  const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-  return JSON.parse(window.atob(base64));
 }
 
 export default function LoginModal({
@@ -24,113 +15,153 @@ export default function LoginModal({
 }: LoginModalProps) {
   const { login } = useAuth();
 
+  // mode
   const [useOtp, setUseOtp] = useState(false);
-  const [mobile, setMobile] = useState("");
+
+  // email/password
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  // otp
+  const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [countdown, setCountdown] = useState(0);
-  const [password, setPassword] = useState("");
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  /* ---------------------------------------------------- */
+  /* Effects */
+  /* ---------------------------------------------------- */
 
   useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     if (show) {
       document.body.style.overflow = "hidden";
-      document.addEventListener("keydown", handleEsc);
+      document.addEventListener("keydown", esc);
     }
-
     return () => {
       document.body.style.overflow = "";
-      document.removeEventListener("keydown", handleEsc);
+      document.removeEventListener("keydown", esc);
     };
   }, [show, onClose]);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    if (countdown > 0) {
-      timer = setTimeout(() => setCountdown((p) => p - 1), 1000);
-    }
-    return () => clearTimeout(timer);
-  }, [countdown]);
+    if (!show) resetState();
+  }, [show]);
 
   useEffect(() => {
-    if (!show) {
-      setUseOtp(false);
-      setMobile("");
-      setOtp("");
-      setOtpSent(false);
-      setCountdown(0);
-      setPassword("");
+    if (countdown > 0) {
+      const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
+      return () => clearTimeout(t);
     }
-  }, [show]);
+  }, [countdown]);
+
+  const resetState = () => {
+    setUseOtp(false);
+    setEmail("");
+    setPassword("");
+    setPhone("");
+    setOtp("");
+    setOtpSent(false);
+    setCountdown(0);
+    setError(null);
+    setLoading(false);
+  };
 
   if (!show) return null;
 
-  const handleSendOtp = () => {
-    alert("OTP login not wired yet");
+  /* ---------------------------------------------------- */
+  /* Email / Password Login */
+  /* ---------------------------------------------------- */
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    try {
+      setLoading(true);
+
+      const res = await api.post("/auth/login", {
+        email,
+        password,
+      });
+
+      const { token, role } = res.data as {
+        token: string;
+        role: UserRole;
+      };
+
+      login(token, role);
+      window.location.href = role === "Admin" ? "/admin" : "/";
+      setTimeout(onClose, 200);
+    } catch (err: any) {
+      setError(err?.response?.data || "Login failed");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // ✅ FIXED LOGIN FLOW
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  /* ---------------------------------------------------- */
+  /* OTP Login */
+  /* ---------------------------------------------------- */
 
-    if (useOtp) {
-      alert("OTP login not implemented yet");
-      return;
-    }
+  const handleSendOtp = async () => {
+    setError(null);
 
-    if (!mobile.includes("@") || password.trim().length === 0) {
-      alert("Enter a valid email and password");
+    if (!phone || phone.length < 10) {
+      setError("Enter a valid phone number");
       return;
     }
 
     try {
-      const res = await fetch("http://localhost:5002/api/auth/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          email: mobile,
-          password: password,
-        }),
+      setLoading(true);
+      await api.post("/auth/send-otp", {
+        phoneNumber: phone,
       });
-
-      if (!res.ok) {
-        throw new Error("Invalid email or password");
-      }
-
-      const data = await res.json();
-
-      const decoded = parseJwt(data.token);
-      const rawRole =
-        decoded["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"];
-
-      if (rawRole !== "Admin" && rawRole !== "Customer") {
-        throw new Error("Invalid role in token");
-      }
-
-      const role: UserRole = rawRole;
-
-      // ✅ THIS NOW MATCHES AuthContext
-      login(data.token, role);
-
-      if (role === "Admin") {
-        window.location.href = "/admin";
-      } else {
-        window.location.href = "/";
-      }
-
-      setTimeout(onClose, 300);
-    } catch (err: any) {
-      alert(err.message || "Login failed");
+      setOtpSent(true);
+      setCountdown(60);
+    } catch {
+      setError("Failed to send OTP");
+    } finally {
+      setLoading(false);
     }
   };
 
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    try {
+      setLoading(true);
+
+      const res = await api.post("/auth/verify-otp", {
+        phoneNumber: phone,
+        otp,
+      });
+
+      const { token, role } = res.data as {
+        token: string;
+        role: UserRole;
+      };
+
+      login(token, role);
+      window.location.href = "/";
+      setTimeout(onClose, 200);
+    } catch {
+      setError("Invalid or expired OTP");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /* ---------------------------------------------------- */
+  /* UI */
+  /* ---------------------------------------------------- */
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm bg-black/40">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
       <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
         <button
           onClick={onClose}
@@ -143,61 +174,104 @@ export default function LoginModal({
           Welcome Back
         </h2>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Email Address
-            </label>
+        {error && (
+          <div className="mb-4 text-center text-red-600 text-sm">{error}</div>
+        )}
+
+        {/* EMAIL / PASSWORD */}
+        {!useOtp && (
+          <form onSubmit={handlePasswordLogin} className="space-y-4">
             <input
               type="email"
-              value={mobile}
-              onChange={(e) => setMobile(e.target.value)}
-              className="mt-1 block w-full border rounded-md p-2"
+              placeholder="Email Address"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full border rounded-md p-2"
               required
             />
-          </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Password
-            </label>
             <input
               type="password"
+              placeholder="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 block w-full border rounded-md p-2"
+              className="w-full border rounded-md p-2"
               required
             />
-          </div>
 
-          <button
-            type="submit"
-            className="w-full bg-yellow-600 text-white py-2 rounded-md hover:bg-yellow-700"
-          >
-            Log In
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-yellow-600 text-white py-2 rounded-md hover:bg-yellow-700"
+            >
+              {loading ? "Logging in..." : "Log In"}
+            </button>
+          </form>
+        )}
+
+        {/* OTP LOGIN */}
+        {useOtp && (
+          <form onSubmit={handleVerifyOtp} className="space-y-4">
+            <input
+              type="tel"
+              placeholder="Phone Number"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full border rounded-md p-2"
+              disabled={otpSent}
+            />
+
+            {otpSent && (
+              <input
+                type="text"
+                placeholder="Enter OTP"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value)}
+                className="w-full border rounded-md p-2"
+              />
+            )}
+
+            {!otpSent ? (
+              <button
+                type="button"
+                onClick={handleSendOtp}
+                className="w-full bg-yellow-600 text-white py-2 rounded-md"
+              >
+                Send OTP
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="w-full bg-yellow-600 text-white py-2 rounded-md"
+              >
+                Verify OTP
+              </button>
+            )}
+
+            {otpSent && countdown > 0 && (
+              <div className="text-center text-xs text-gray-500">
+                Resend OTP in {countdown}s
+              </div>
+            )}
+          </form>
+        )}
 
         <div className="mt-4 flex justify-between text-sm text-gray-600">
           <button
-            onClick={() => {
-              setUseOtp((p) => !p);
-              setOtpSent(false);
-              setCountdown(0);
-              setOtp("");
-              setPassword("");
-            }}
+            onClick={() => setUseOtp((v) => !v)}
             className="text-yellow-600 hover:underline"
           >
-            Login via OTP
+            {useOtp ? "Login with Password" : "Login via OTP"}
           </button>
 
-          <button
-            onClick={onForgotPasswordClick}
-            className="text-yellow-600 hover:underline"
-          >
-            Forgot Password?
-          </button>
+          {!useOtp && (
+            <button
+              onClick={onForgotPasswordClick}
+              className="text-yellow-600 hover:underline"
+            >
+              Forgot Password?
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-// import { GoogleLogin } from "@react-oauth/google";
-import { jwtDecode } from "jwt-decode";
+import { useState, useEffect } from "react";
+import api from "../utils/axios";
 
 interface SignUpModalProps {
   show: boolean;
@@ -8,103 +7,118 @@ interface SignUpModalProps {
 }
 
 export default function SignUpModal({ show, onClose }: SignUpModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  const [useMobile, setUseMobile] = useState(true);
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [password, setPassword] = useState("");
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-
-    const handleClickOutside = (e: MouseEvent) => {
-      if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-
-    if (show) {
-      document.body.style.overflow = "hidden";
-      document.addEventListener("keydown", handleEsc);
-      document.addEventListener("mousedown", handleClickOutside);
+    if (!show) {
+      setFullName("");
+      setEmail("");
+      setPhoneNumber("");
+      setPassword("");
+      setError(null);
+      setLoading(false);
     }
-
-    return () => {
-      document.body.style.overflow = "";
-      document.removeEventListener("keydown", handleEsc);
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [show, onClose]);
-
-  const handleGoogleSuccess = (credentialResponse: any) => {
-    const token = credentialResponse?.credential;
-    const user = jwtDecode(token);
-    console.log("Google user:", user);
-
-    setTimeout(() => {
-      alert("Signed up successfully via Google!");
-      onClose();
-    }, 1500);
-  };
+  }, [show]);
 
   if (!show) return null;
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!fullName || !email || !phoneNumber || !password) {
+      setError("All fields are required");
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      await api.post("/auth/register", {
+        fullName,
+        email,
+        phoneNumber,
+        password,
+      });
+
+      alert("Verification email sent. Please check your inbox.");
+      onClose();
+    } catch (err: any) {
+      setError(
+        err?.response?.data ||
+          err?.message ||
+          "Sign up failed. Please try again.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm bg-black/30 animate-fade-in">
-      <div
-        className="bg-white p-6 rounded-xl shadow-xl w-full max-w-md relative animate-fade-in"
-        ref={modalRef}
-      >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
         <button
           onClick={onClose}
-          className="absolute top-2 right-2 text-gray-500 hover:text-gray-700"
+          className="absolute top-3 right-4 text-gray-500 text-2xl"
         >
-          ✕
+          &times;
         </button>
 
-        <h2 className="text-2xl font-bold mb-4 text-center text-yellow-700">
-          Sign Up
+        <h2 className="text-3xl font-bold mb-6 text-center text-yellow-700">
+          Create Account
         </h2>
 
-        <form className="space-y-4">
+        {error && (
+          <div className="mb-4 text-center text-red-600 text-sm">{error}</div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
           <input
             type="text"
             placeholder="Full Name"
-            className="w-full px-4 py-2 border rounded"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            className="w-full border rounded-md p-2"
           />
+
           <input
             type="email"
-            placeholder="Email"
-            className="w-full px-4 py-2 border rounded"
+            placeholder="Email Address"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="w-full border rounded-md p-2"
           />
+
           <input
-            type="text"
+            type="tel"
             placeholder="Phone Number"
-            className="w-full px-4 py-2 border rounded"
+            value={phoneNumber}
+            onChange={(e) => setPhoneNumber(e.target.value)}
+            className="w-full border rounded-md p-2"
           />
+
           <input
             type="password"
             placeholder="Password"
-            className="w-full px-4 py-2 border rounded"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="w-full border rounded-md p-2"
           />
-          <input
-            type="password"
-            placeholder="Confirm Password"
-            className="w-full px-4 py-2 border rounded"
-          />
-          <button className="w-full bg-yellow-600 text-white py-2 rounded hover:bg-yellow-700">
-            Sign Up
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-yellow-600 text-white py-2 rounded-md hover:bg-yellow-700 disabled:opacity-60"
+          >
+            {loading ? "Creating account..." : "Sign Up"}
           </button>
         </form>
-
-        <hr className="my-6" />
-
-        {/* Uncomment below when GoogleOAuthProvider is set up in App.tsx */}
-        {/* <div className="flex justify-center">
-          <GoogleLogin
-            onSuccess={handleGoogleSuccess}
-            onError={() => alert("Google Sign Up Failed")}
-          />
-        </div> */}
       </div>
     </div>
   );

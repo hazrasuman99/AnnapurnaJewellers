@@ -1,71 +1,184 @@
 import { Link } from "react-router-dom";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
+import ContactModal from "../components/ContactModal";
+import StoreLocationModal from "../components/StoreLocationModal";
 
 type Props = {
   onLoginClick: () => void;
   onSignUpClick: () => void;
 };
 
+function getGreeting(name?: string) {
+  const hour = new Date().getHours();
+
+  let greeting = "Welcome";
+  let emoji = "✨";
+
+  if (hour >= 5 && hour < 12) {
+    greeting = "Good Morning";
+    emoji = "☀️";
+  } else if (hour >= 12 && hour < 17) {
+    greeting = "Good Afternoon";
+    emoji = "🌤️";
+  } else if (hour >= 17 && hour < 22) {
+    greeting = "Good Evening";
+    emoji = "✨";
+  } else {
+    greeting = "Welcome";
+    emoji = "🌙";
+  }
+
+  return `${greeting}, ${name || "there"} ${emoji}`;
+}
+
 export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
-  const { isAuthenticated, role, logout } = useAuth(); // ✅ read role
+  const { isAuthenticated, user, logout } = useAuth();
+
+  const [showContact, setShowContact] = useState(false);
+  const [showStore, setShowStore] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+
+  const displayName =
+    user?.name || (user?.role === "Admin" ? "Admin" : "there");
+
+  const greetingText = getGreeting(displayName);
 
   useEffect(() => {
     return () => document.body.classList.remove("overflow-hidden");
   }, []);
 
+  const linkClass = `
+    relative inline-block
+    after:absolute after:left-0 after:-bottom-1
+    after:h-[1.5px] after:w-0
+    after:bg-[color:var(--accent)]
+    after:transition-all after:duration-300
+    hover:after:w-full
+  `;
+
   return (
-    <nav className="bg-white shadow p-4 sticky top-0 z-50">
-      <div className="container mx-auto flex justify-between items-center">
-        {/* Brand */}
-        <Link to="/" className="text-xl font-bold text-yellow-700">
-          Annapurna Jewellers
-        </Link>
-
-        {/* Right side */}
-        <div className="space-x-6 text-sm flex items-center">
-          <Link to="/products" className="hover:text-yellow-600">
-            Products
-          </Link>
-          <Link to="/about" className="hover:text-yellow-600">
-            About
-          </Link>
-          <Link to="/contact" className="hover:text-yellow-600">
-            Contact
+    <>
+      <nav
+        className="
+          sticky top-0 z-50
+          shadow-sm
+          bg-[color:var(--bg-primary)]
+          text-[color:var(--text-primary)]
+        "
+      >
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          {/* Brand */}
+          <Link to="/" className="text-xl font-bold text-[color:var(--accent)]">
+            Annapurna Jewellers
           </Link>
 
-          {!isAuthenticated ? (
-            <>
-              <button onClick={onLoginClick} className="hover:text-yellow-600">
-                Login
+          {/* Right Side */}
+          <div className="flex items-center gap-6 text-sm">
+            {/* Links */}
+            <div className="hidden md:flex items-center gap-6">
+              <Link to="/products" className={linkClass}>
+                Products
+              </Link>
+
+              <Link to="/about" className={linkClass}>
+                About
+              </Link>
+
+              <button
+                onClick={() => setShowContact(true)}
+                className={linkClass}
+              >
+                Contact
               </button>
-              <button onClick={onSignUpClick} className="hover:text-yellow-600">
-                Sign Up
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="text-green-700 font-semibold">
-                Welcome, {role}
-              </span>
 
-              {/* 🔑 ADMIN LINK */}
-              {role === "Admin" && (
-                <Link
-                  to="/admin"
-                  className="px-3 py-1 rounded bg-yellow-600 text-white hover:bg-yellow-700"
+              <button onClick={() => setShowStore(true)} className={linkClass}>
+                📍 Visit Store
+              </button>
+            </div>
+
+            {/* Auth */}
+            {!isAuthenticated ? (
+              <div className="hidden md:flex items-center gap-4">
+                <button onClick={onLoginClick} className={linkClass}>
+                  Login
+                </button>
+                <button onClick={onSignUpClick} className={linkClass}>
+                  Sign Up
+                </button>
+              </div>
+            ) : (
+              <div className="relative">
+                <button
+                  onClick={() => setShowMenu((v) => !v)}
+                  className="
+                    font-semibold
+                    text-[color:var(--accent)]
+                    transition
+                    hover:opacity-80
+                    whitespace-nowrap
+                  "
                 >
-                  Admin
-                </Link>
-              )}
+                  {greetingText} ▾
+                </button>
 
-              <button onClick={logout} className="hover:text-red-600">
-                Logout
-              </button>
-            </>
-          )}
+                {showMenu && (
+                  <div className="absolute right-0 mt-2 w-44 bg-white border rounded-md shadow-lg text-sm z-50">
+                    {user?.role === "Admin" ? (
+                      <>
+                        <Link
+                          to="/admin"
+                          className="block px-4 py-2 hover:bg-gray-100"
+                        >
+                          Dashboard
+                        </Link>
+
+                        {/* ✅ NEW: Admin Settings */}
+                        <Link
+                          to="/admin/settings"
+                          className="block px-4 py-2 hover:bg-gray-100"
+                        >
+                          Admin Settings
+                        </Link>
+                      </>
+                    ) : (
+                      <>
+                        <Link
+                          to="/account"
+                          className="block px-4 py-2 hover:bg-gray-100"
+                        >
+                          My Account
+                        </Link>
+
+                        <Link
+                          to="/orders"
+                          className="block px-4 py-2 hover:bg-gray-100"
+                        >
+                          My Orders
+                        </Link>
+                      </>
+                    )}
+
+                    <button
+                      onClick={logout}
+                      className="w-full text-left px-4 py-2 hover:bg-gray-100 text-red-600"
+                    >
+                      Logout
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </nav>
+      </nav>
+
+      {/* Modals */}
+      <ContactModal open={showContact} onClose={() => setShowContact(false)} />
+      <StoreLocationModal
+        open={showStore}
+        onClose={() => setShowStore(false)}
+      />
+    </>
   );
 }

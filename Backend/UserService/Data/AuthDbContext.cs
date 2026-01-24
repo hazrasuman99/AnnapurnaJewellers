@@ -10,5 +10,15 @@ namespace UserService.Data
         }
 
         public DbSet<User> Users => Set<User>();
+        public DbSet<SiteConfig> SiteConfig => Set<SiteConfig>();
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<User>()
+             .Property(u => u.Id)
+             .ValueGeneratedNever();
+
+
+            base.OnModelCreating(modelBuilder);
+        }
     }
 }
