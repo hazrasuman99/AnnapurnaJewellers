@@ -9,6 +9,8 @@ interface ProductInput {
   name: string;
   description: string;
   categoryId: string;
+  hsnCode?: string; // goods (jewellery)
+  sacCode?: string; // services (repair etc.)
 }
 
 interface Category {
@@ -19,6 +21,8 @@ interface Category {
 interface Metal {
   id: string;
   name: string;
+  hsnCode?: string; // goods (jewellery)
+  sacCode?: string; // services (repair etc.)
 }
 
 interface Purity {
@@ -51,6 +55,8 @@ export default function CreateProduct() {
     name: "",
     description: "",
     categoryId: "",
+    hsnCode: "",
+    sacCode: "",
   });
 
   const [variants, setVariants] = useState<ProductVariantInput[]>([]);
@@ -102,6 +108,8 @@ export default function CreateProduct() {
     }
 
     setError("");
+    // inside addVariant()
+
     setVariants((prev) => [
       ...prev,
       {
@@ -109,6 +117,7 @@ export default function CreateProduct() {
         purityId: "",
         weightInGrams: 0,
         makingChargePerGram: 0,
+        purchaseIntent: 0, // DEFAULT = Direct
       },
     ]);
   }
@@ -264,6 +273,20 @@ export default function CreateProduct() {
             </option>
           ))}
         </select>
+
+        <input
+          className="border p-2 w-full rounded"
+          placeholder="HSN Code (e.g. 7113 for jewellery)"
+          value={product.hsnCode}
+          onChange={(e) => setProduct({ ...product, hsnCode: e.target.value })}
+        />
+
+        <input
+          className="border p-2 w-full rounded"
+          placeholder="SAC Code (only for services, optional)"
+          value={product.sacCode}
+          onChange={(e) => setProduct({ ...product, sacCode: e.target.value })}
+        />
       </div>
 
       {/* Variants */}

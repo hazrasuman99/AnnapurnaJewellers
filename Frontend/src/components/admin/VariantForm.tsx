@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React from "react";
 
 /* ---------- Types ---------- */
 
@@ -7,6 +7,7 @@ export interface ProductVariantInput {
   purityId: string;
   weightInGrams: number;
   makingChargePerGram: number;
+  purchaseIntent: number; // 0 = Direct, 1 = ConfirmBeforeOrder
 }
 
 interface Metal {
@@ -42,30 +43,15 @@ export default function VariantForm({
   onChange,
   onRemove,
 }: VariantFormProps) {
-  /* ---------- Handlers ---------- */
-
   async function handleMetalChange(metalId: string) {
-    const metal = metals.find((m) => m.id === metalId);
-
     await loadPurities(metalId);
-
-    const purities = puritiesByMetal[metalId] || [];
-
-    // ✅ Auto-select 24K for Gold
-    let defaultPurityId = "";
-    if (metal?.name.toLowerCase() === "gold") {
-      const gold24 = purities.find((p) => p.name.toLowerCase().includes("24"));
-      if (gold24) defaultPurityId = gold24.id;
-    }
 
     onChange(index, {
       ...variant,
       metalId,
-      purityId: defaultPurityId,
+      purityId: "",
     });
   }
-
-  /* ---------- Render ---------- */
 
   const availablePurities =
     variant.metalId && puritiesByMetal[variant.metalId]
@@ -95,16 +81,10 @@ export default function VariantForm({
           value={variant.purityId}
           disabled={!variant.metalId}
           onChange={(e) =>
-            onChange(index, {
-              ...variant,
-              purityId: e.target.value,
-            })
+            onChange(index, { ...variant, purityId: e.target.value })
           }
         >
-          <option value="">
-            {variant.metalId ? "Select purity" : "Select metal first"}
-          </option>
-
+          <option value="">Select purity</option>
           {availablePurities.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -147,6 +127,24 @@ export default function VariantForm({
             }
           />
         </div>
+      </div>
+
+      {/* PURCHASE INTENT */}
+      <div className="mb-3">
+        <label className="text-sm text-gray-600">Purchase behaviour</label>
+        <select
+          className="border p-2 w-full rounded"
+          value={variant.purchaseIntent}
+          onChange={(e) =>
+            onChange(index, {
+              ...variant,
+              purchaseIntent: Number(e.target.value),
+            })
+          }
+        >
+          <option value={0}>Direct purchase</option>
+          <option value={1}>Confirm before order</option>
+        </select>
       </div>
 
       <button

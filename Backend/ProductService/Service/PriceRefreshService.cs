@@ -54,5 +54,22 @@ namespace ProductService.Service
             await _db.SaveChangesAsync();
         }
 
+        public async Task RefreshPricesForDiamondsAsync()
+        {
+            var variants = await _db.ProductVariants
+                .Where(v =>
+                    _db.VariantDiamonds
+                        .Any(d => d.ProductVariantId == v.Id))
+                .AsTracking()
+                .ToListAsync();
+
+            foreach (var variant in variants)
+            {
+                variant.FinalPrice = PriceCalculator.Calculate(_db, variant);
+            }
+
+            await _db.SaveChangesAsync();
+        }
+
     }
 }

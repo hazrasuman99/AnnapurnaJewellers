@@ -15,6 +15,9 @@ namespace ProductService.Data
         public DbSet<ProductImage> ProductImages => Set<ProductImage>();
         public DbSet<MetalPurity> MetalPurities => Set<MetalPurity>();
         public DbSet<MarketRate> MarketRates => Set<MarketRate>();
+        public DbSet<VariantDiamond> VariantDiamonds => Set<VariantDiamond>();
+        public DbSet<DiamondRate> DiamondRates => Set<DiamondRate>();
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

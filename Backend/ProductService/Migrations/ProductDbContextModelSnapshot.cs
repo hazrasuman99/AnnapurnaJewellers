@@ -37,6 +37,35 @@ namespace ProductService.Migrations
                     b.ToTable("Categories");
                 });
 
+            modelBuilder.Entity("ProductService.Models.DiamondRate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Clarity")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Cut")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("RatePerCarat")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DiamondRates");
+                });
+
             modelBuilder.Entity("ProductService.Models.MarketRate", b =>
                 {
                     b.Property<Guid>("Id")
@@ -115,8 +144,14 @@ namespace ProductService.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("HsnCode")
+                        .HasColumnType("text");
+
                     b.Property<string>("Name")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SacCode")
                         .HasColumnType("text");
 
                     b.HasKey("Id");
@@ -167,6 +202,9 @@ namespace ProductService.Migrations
                     b.Property<Guid>("ProductId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("PurchaseIntent")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("WeightInGrams")
                         .HasColumnType("numeric");
 
@@ -177,6 +215,37 @@ namespace ProductService.Migrations
                     b.HasIndex("ProductId");
 
                     b.ToTable("ProductVariants");
+                });
+
+            modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Carat")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("Clarity")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Cut")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ProductVariantId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductVariantId");
+
+                    b.ToTable("VariantDiamonds");
                 });
 
             modelBuilder.Entity("ProductService.Models.MarketRate", b =>
@@ -244,6 +313,17 @@ namespace ProductService.Migrations
                     b.Navigation("MetalPurity");
 
                     b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductVariant", "ProductVariant")
+                        .WithMany()
+                        .HasForeignKey("ProductVariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductVariant");
                 });
 
             modelBuilder.Entity("ProductService.Models.Category", b =>

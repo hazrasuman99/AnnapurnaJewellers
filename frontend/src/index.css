@@ -43,6 +43,18 @@ section {
 }
 
 /* ======================================================
+   BRAND / HERO OVERLAY (DEFAULT)
+   ====================================================== */
+
+.brand-overlay {
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.65),
+    rgba(255, 255, 255, 0.88)
+  );
+}
+
+/* ======================================================
    EXPERIENCE: FESTIVE (PUJA / DIWALI / DHANTERAS)
    ====================================================== */
 
@@ -60,7 +72,6 @@ section {
   --border-soft: rgba(245, 179, 1, 0.25);
 }
 
-/* Festive hero / brand overlay – warmer, richer */
 [data-experience="festive"] .hero-overlay,
 [data-experience="festive"] .brand-overlay {
   background: linear-gradient(
@@ -70,7 +81,6 @@ section {
   );
 }
 
-/* Festive soft aura (felt, not seen) */
 [data-experience="festive"] .hero-overlay::after,
 [data-experience="festive"] .brand-overlay::after {
   content: "";
@@ -102,7 +112,6 @@ section {
   --border-soft: rgba(30, 41, 59, 0.12);
 }
 
-/* WINTER MICRO-DECOR (COOL GLASS FEEL) */
 [data-experience="winter"] .card {
   background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(6px);
@@ -125,16 +134,6 @@ section {
   box-shadow: 0 0 18px rgba(201, 176, 55, 0.18);
 }
 
-[data-experience="winter"] img,
-[data-experience="winter"] .image-depth {
-  transition: transform 4s ease;
-}
-
-[data-experience="winter"] .group:hover img,
-[data-experience="winter"] .group:hover .image-depth {
-  transform: scale(1.045);
-}
-
 /* ======================================================
    EXPERIENCE: OCCASION (WEDDINGS / ANNIVERSARIES)
    ====================================================== */
@@ -153,7 +152,6 @@ section {
   --border-soft: rgba(225, 29, 72, 0.25);
 }
 
-/* OCCASION MICRO-DECOR (ROMANTIC SOFTNESS) */
 [data-experience="occasion"] .card {
   background: rgba(255, 250, 251, 0.92);
   backdrop-filter: blur(5px);
@@ -171,9 +169,19 @@ section {
    SEASONAL COPY VISIBILITY (CSS-ONLY)
    ====================================================== */
 
+.copy-default {
+  display: inline;
+}
+
 .copy-festive,
 .copy-winter,
 .copy-occasion {
+  display: none;
+}
+
+[data-experience="festive"] .copy-default,
+[data-experience="winter"] .copy-default,
+[data-experience="occasion"] .copy-default {
   display: none;
 }
 
@@ -235,6 +243,7 @@ img,
 
 /* Cards – gentle elevation */
 .card {
+  background: var(--card-bg);
   transition: box-shadow 0.3s ease, transform 0.3s ease;
 }
 

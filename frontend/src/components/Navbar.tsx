@@ -95,6 +95,11 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
               <button onClick={() => setShowStore(true)} className={linkClass}>
                 📍 Visit Store
               </button>
+
+              {/* ✅ Cart Link */}
+              <Link to="/cart" className={linkClass}>
+                Cart
+              </Link>
             </div>
 
             {/* Auth */}
@@ -123,7 +128,7 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
                 </button>
 
                 {showMenu && (
-                  <div className="absolute right-0 mt-2 w-44 bg-white border rounded-md shadow-lg text-sm z-50">
+                  <div className="absolute right-0 mt-2 w-48 bg-white border rounded-md shadow-lg text-sm z-50">
                     {user?.role === "Admin" ? (
                       <>
                         <Link
@@ -133,7 +138,6 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
                           Dashboard
                         </Link>
 
-                        {/* ✅ NEW: Admin Settings */}
                         <Link
                           to="/admin/settings"
                           className="block px-4 py-2 hover:bg-gray-100"
@@ -151,10 +155,18 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
                         </Link>
 
                         <Link
-                          to="/orders"
+                          to="/account/orders"
                           className="block px-4 py-2 hover:bg-gray-100"
                         >
                           My Orders
+                        </Link>
+
+                        {/* ✅ Cart in dropdown */}
+                        <Link
+                          to="/cart"
+                          className="block px-4 py-2 hover:bg-gray-100"
+                        >
+                          Cart
                         </Link>
                       </>
                     )}

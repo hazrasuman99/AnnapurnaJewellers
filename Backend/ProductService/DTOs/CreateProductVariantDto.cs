@@ -1,4 +1,6 @@
-﻿namespace ProductService.DTOs
+﻿using ProductService.Data.Enums;
+
+namespace ProductService.DTOs
 {
     public class CreateProductVariantDto
     {
@@ -7,5 +9,6 @@
 
         public decimal WeightInGrams { get; set; }
         public decimal MakingChargePerGram { get; set; }
+        public PurchaseIntent PurchaseIntent { get; set; }
     }
 }

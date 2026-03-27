@@ -1,5 +1,7 @@
 ﻿using ProductService.Data;
 using ProductService.Models;
+using ProductService.Pricing;
+using ProductService.Data.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace ProductService.Service
@@ -10,7 +12,9 @@ namespace ProductService.Service
             ProductDbContext db,
             ProductVariant variant)
         {
-            // 1️⃣ Get latest market rate for the variant's purity
+            // ===============================
+            // 1️⃣ Fetch latest metal market rate
+            // ===============================
             var marketRate = db.MarketRates
                 .Where(r => r.MetalPurityId == variant.MetalPurityId)
                 .OrderByDescending(r => r.UpdatedAt)
@@ -20,31 +24,79 @@ namespace ProductService.Service
                 throw new Exception(
                     $"Market rate not set for purity {variant.MetalPurityId}");
 
-            // 2️⃣ Metal cost
-            var metalCost =
-                variant.WeightInGrams * marketRate.PricePerGram;
+            // ===============================
+            // 2️⃣ Fetch diamonds for this variant
+            // ===============================
+            var diamonds = db.VariantDiamonds
+                .Where(d => d.ProductVariantId == variant.Id)
+                .AsNoTracking()
+                .ToList();
 
-            // 3️⃣ Making charge (per gram)
-            var makingCharge =
-                variant.WeightInGrams * variant.MakingChargePerGram;
+            // ===============================
+            // 3️⃣ Fetch diamond rates (latest snapshot)
+            // ===============================
+            var diamondRates = db.DiamondRates
+                .AsNoTracking()
+                .ToList();
 
-            // 4️⃣ Raw total
-            var total = Math.Round(metalCost + makingCharge, 2);
-
-            // Custom rounding logic
-            var decimalPart = total - Math.Floor(total);
-
-            if (decimalPart >= 0.50m)
+            // ===============================
+            // 4️⃣ Build diamond inputs for PriceEngine
+            // ===============================
+            var diamondInputs = diamonds.Select(d =>
             {
-                total = Math.Ceiling(total); // round up to next rupee
-            }
-            else if (decimalPart < 0.50m)
-            {
-                total = Math.Floor(total); // drop paisa
-            }
-            // else == 0.50 → keep as is
+                var rate = diamondRates
+                    .Where(r =>
+                        r.Cut == d.Cut &&
+                        r.Color == d.Color &&
+                        r.Clarity == d.Clarity)
+                    .OrderByDescending(r => r.UpdatedAt)
+                    .FirstOrDefault();
 
-            return total;
+                if (rate == null)
+                {
+                    throw new Exception(
+                        $"Diamond rate not found for Cut={d.Cut}, Color={d.Color}, Clarity={d.Clarity}");
+                }
+
+                return new DiamondInput(
+                    d.Carat,
+                    rate.RatePerCarat
+                );
+            }).ToList();
+
+            // ===============================
+            // 5️⃣ Build PriceEngine input
+            // ===============================
+            var input = new PriceInput
+            {
+                MetalWeightInGrams = variant.WeightInGrams,
+                MetalRatePerGram = marketRate.PricePerGram,
+
+                MakingChargePerGram = variant.MakingChargePerGram,
+
+                WastagePercentage = 0,
+                Diamonds = diamondInputs,
+                GstPercentage = 3
+            };
+
+            // ===============================
+            // 6️⃣ Delegate all math to PriceEngine
+            // ===============================
+            var breakup = PriceEngine.Calculate(input);
+
+            // ===============================
+            // 7️⃣ BUSINESS-DRIVEN PURCHASE INTENT
+            // ===============================
+            // Rule is CENTRALIZED here — FE never guesses
+            variant.PurchaseIntent =
+                breakup.FinalPrice >= 75000 || variant.WeightInGrams >= 10
+                    ? PurchaseIntent.ConfirmBeforeOrder
+                    : PurchaseIntent.Direct;
+
+            // ===============================
+            // 8️⃣ Return final calculated price
+            // ===============================
+            return breakup.FinalPrice;
         }
     }
 }

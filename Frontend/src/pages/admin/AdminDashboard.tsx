@@ -68,7 +68,19 @@ export default function AdminDashboard() {
       {/* --------------------------------
          Other Admin Areas (OVERVIEW)
          -------------------------------- */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {/* Orders */}
+        <Link
+          to="/admin/orders"
+          className="bg-white rounded-xl border p-5 hover:shadow-md transition"
+        >
+          <h3 className="font-semibold text-gray-800 mb-1">Orders</h3>
+          <p className="text-sm text-gray-600">
+            View and track all customer orders.
+          </p>
+        </Link>
+
+        {/* Market Rates */}
         <div className="bg-white rounded-xl border p-5">
           <h3 className="font-semibold text-gray-800 mb-1">Market Rates</h3>
           <p className="text-sm text-gray-600">
@@ -76,12 +88,24 @@ export default function AdminDashboard() {
           </p>
         </div>
 
+        {/* Products */}
         <div className="bg-white rounded-xl border p-5">
           <h3 className="font-semibold text-gray-800 mb-1">Products</h3>
           <p className="text-sm text-gray-600">
             Add and manage jewellery listings.
           </p>
         </div>
+
+        {/* Payments */}
+        <Link
+          to="/admin/payments"
+          className="bg-white rounded-xl border p-5 hover:shadow-md transition"
+        >
+          <h3 className="font-semibold text-gray-800 mb-1">Payments</h3>
+          <p className="text-sm text-gray-600">
+            View all payment transactions.
+          </p>
+        </Link>
       </div>
     </div>
   );

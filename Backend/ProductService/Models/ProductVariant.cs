@@ -1,4 +1,6 @@
-﻿namespace ProductService.Models
+﻿using ProductService.Data.Enums;
+
+namespace ProductService.Models
 {
     public class ProductVariant
     {
@@ -17,6 +19,10 @@
 
         // optional but recommended
         public decimal FinalPrice { get; set; }
+
+        // 🔥 BUSINESS FLAG (NEW)
+        public PurchaseIntent PurchaseIntent { get; set; }
+            = PurchaseIntent.Direct;
     }
 
 }

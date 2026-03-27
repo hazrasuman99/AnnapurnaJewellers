@@ -1,0 +1,49 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+    <style>
+        body {
+            font-family: Arial;
+            font-size: 12px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            border: 1px solid #ccc;
+            padding: 6px;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>ANNAPURNA JEWELLERS</h2>
+    <p>GSTIN: 19ABCDE1234F1Z5</p>
+
+    <hr />
+
+    <h3>Invoice</h3>
+    <p>Invoice No: {{InvoiceNumber}}</p>
+    <p>Date: {{InvoiceDate}}</p>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Description</th>
+                <th>HSN</th>
+                <th>Weight</th>
+                <th>Amount</th>
+            </tr>
+        </thead>
+        <tbody>
+            {{Items}}
+        </tbody>
+    </table>
+
+    <p><b>Total:</b> ₹{{TotalAmount}}</p>
+
+</body>
+</html>

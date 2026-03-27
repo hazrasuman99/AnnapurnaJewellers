@@ -1,0 +1,1127 @@
+﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using OrderService.BackgroundJobs;
+using OrderService.Data;
+using OrderService.Data.Enums;
+using OrderService.DTOs;
+using OrderService.Invoice.IService;
+using OrderService.Invoice.Service;
+using OrderService.Models;
+using OrderService.Services;
+using QuestPDF.Infrastructure;
+using System.Security.Claims;
+using System.Text;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// 🔐 QuestPDF license declaration
+QuestPDF.Settings.License = LicenseType.Community;
+
+// =======================
+// CORS
+// =======================
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowFrontend", policy =>
+    {
+        policy
+            .WithOrigins("http://localhost:5173", "http://localhost:5174")
+            .AllowAnyHeader()
+            .AllowAnyMethod();// 🔥 THIS WAS MISSING
+    });
+});
+
+// =======================
+// AUTH
+// =======================
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = false,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+
+        ValidIssuer = builder.Configuration["Jwt:Issuer"],
+        IssuerSigningKey = new SymmetricSecurityKey(
+            Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!)
+        ),
+
+        ClockSkew = TimeSpan.Zero
+    };
+});
+
+builder.Services.AddAuthorization();
+builder.Services.AddScoped<IInvoiceService, InvoiceService>();
+builder.Services.AddHostedService<PaymentExpiryWorker>();
+
+
+
+// =======================
+// DATABASE
+// =======================
+builder.Services.AddDbContext<OrderDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"))
+);
+
+builder.Services.AddHttpClient("ProductService", client =>
+{
+    client.BaseAddress = new Uri("http://localhost:5001"); // ProductService
+});
+
+builder.Services.AddHttpClient("UserService", client =>
+{
+    client.BaseAddress = new Uri("http://localhost:5000"); // UserService
+});
+
+
+
+// =======================
+// SWAGGER
+// =======================
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
+var app = builder.Build();
+
+// =======================
+// MIDDLEWARE
+// =======================
+app.UseSwagger();
+app.UseSwaggerUI();
+
+app.UseRouting();
+app.UseCors("AllowFrontend");
+app.UseAuthentication();
+app.UseAuthorization();
+
+// ==========================================================
+// ======================= ADMIN APIs ========================
+// ==========================================================
+
+/* ----------------------------------------------------------
+   GET: Admin Orders List
+---------------------------------------------------------- */
+app.MapGet("/api/admin/orders", async (OrderDbContext db) =>
+{
+    var orders = await db.Orders
+    .OrderByDescending(o => o.CreatedAt)
+    .Select(o => new
+    {
+        orderId = o.Id,
+        orderNumber = o.OrderNumber,
+        userId = o.UserId,
+        totalAmount = o.TotalAmount,
+        status = o.Status.ToString(),
+        createdAt = o.CreatedAt,
+        isExchangeOrder = o.IsExchangeOrder
+    })
+    .ToListAsync();
+
+
+    return Results.Ok(orders);
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+/* ----------------------------------------------------------
+   GET: Admin Order Details (used by AdminOrderDetails.tsx)
+---------------------------------------------------------- */
+app.MapGet("/api/admin/orders/{orderId:guid}", async (
+    Guid orderId,
+    OrderDbContext db
+) =>
+{
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId);
+
+    if (order == null)
+        return Results.NotFound();
+
+    return Results.Ok(new
+    {
+        orderId = order.Id,
+        orderNumber = order.OrderNumber,
+        status = order.Status.ToString(),
+        totalAmount = order.TotalAmount,
+        createdAt = order.CreatedAt,
+        items = order.Items.Select(i => new
+        {
+            productName = i.ProductName,
+            quantity = i.Quantity,
+            itemTotal = i.ItemTotal
+        }),
+        shippingAddress = order.ShippingAddress
+    });
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+/* ----------------------------------------------------------
+   POST: Cancel Order
+---------------------------------------------------------- */
+app.MapPost("/api/admin/orders/{orderId:guid}/cancel", async (
+    Guid orderId,
+    OrderDbContext db
+) =>
+{
+    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status is OrderStatus.Paid or OrderStatus.Cancelled)
+        return Results.BadRequest("Order cannot be cancelled");
+
+    order.Status = OrderStatus.Cancelled;
+    await db.SaveChangesAsync();
+
+    return Results.Ok();
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+/* ----------------------------------------------------------
+   POST: Refund Order (Audit + status update)
+---------------------------------------------------------- */
+app.MapPost("/api/admin/orders/{orderId:guid}/refund", async (
+    Guid orderId,
+    RefundRequestDto dto,
+    OrderDbContext db,
+    HttpContext ctx
+) =>
+{
+    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.Paid)
+        return Results.BadRequest("Only paid orders can be refunded");
+
+    var audit = new RefundAudit
+    {
+        Id = Guid.NewGuid(),
+        OrderId = orderId,
+        Reason = dto.Reason,
+        Notes = dto.Notes,
+        ActionBy = ctx.User.Identity?.Name ?? "system",
+        CreatedAt = DateTime.UtcNow
+    };
+
+    db.Add(audit);
+
+    order.Status = OrderStatus.RefundInitiated;
+    await db.SaveChangesAsync();
+
+    return Results.Ok();
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+/* ----------------------------------------------------------
+   GET: Invoice (PDF placeholder)
+---------------------------------------------------------- */
+app.MapGet("/api/admin/orders/{orderId:guid}/invoice", async (
+    Guid orderId,
+    OrderDbContext db
+) =>
+{
+    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    // Placeholder until IInvoiceService is wired
+    var bytes = Encoding.UTF8.GetBytes(
+        $"Invoice for Order {order.OrderNumber}"
+    );
+
+    return Results.File(
+        bytes,
+        "application/pdf",
+        $"Invoice-{order.OrderNumber}.pdf"
+    );
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+// ==========================================================
+// ============ INTERNAL: Payment Status Callback ============
+// ==========================================================
+
+app.MapPost("/api/orders/{orderId:guid}/payment-status", async (
+    Guid orderId,
+    PaymentStatusUpdateDto dto,
+    OrderDbContext db
+) =>
+{
+    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    // 🔒 HARD RULE: payment must be within expiry window
+    if (order.PaymentExpiresAt.HasValue &&
+        DateTime.UtcNow > order.PaymentExpiresAt.Value)
+    {
+        order.Status = OrderStatus.PaymentFailed;
+        await db.SaveChangesAsync();
+
+        return Results.Ok(new
+        {
+            ignored = true,
+            reason = "PAYMENT_EXPIRED"
+        });
+    }
+
+    // ✅ Valid payment
+    order.Status = dto.Status switch
+    {
+        "Paid" => OrderStatus.Paid,
+        "PaymentFailed" => OrderStatus.PaymentFailed,
+        _ => order.Status
+    };
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
+
+
+app.MapGet("/api/orders", async (
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(
+        user.FindFirstValue(ClaimTypes.NameIdentifier)!
+    );
+
+    var orders = await db.Orders
+        .Where(o => o.UserId == userId)
+        .OrderByDescending(o => o.CreatedAt)
+        .Select(o => new
+        {
+            orderId = o.Id,
+            orderNumber = o.OrderNumber,
+            status = o.Status.ToString(),
+            totalAmount = o.TotalAmount,
+            createdAt = o.CreatedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(orders);
+});
+//.RequireAuthorization();
+
+
+//app.MapPost("/api/orders", async (
+//    CreateOrderRequestDto dto,
+//    ClaimsPrincipal user,
+//    OrderDbContext db,
+//    IHttpClientFactory httpFactory
+//) =>
+//{
+//    if (!user.Identity!.IsAuthenticated)
+//        return Results.Unauthorized();
+
+//    var userId = Guid.Parse(
+//        user.FindFirstValue(ClaimTypes.NameIdentifier)!
+//    );
+
+//    if (dto.Items.Count == 0)
+//        return Results.BadRequest("Order must contain items");
+
+//    var productClient = httpFactory.CreateClient("ProductService");
+
+//    decimal subTotal = 0;
+//    var orderItems = new List<OrderItem>();
+
+//    foreach (var item in dto.Items)
+//    {
+//        // 🔒 Fetch authoritative price
+//        var variant = await productClient
+//            .GetFromJsonAsync<dynamic>(
+//                $"/api/internal/variants/{item.ProductId}");
+
+//        if (variant == null)
+//            return Results.BadRequest("Invalid product variant");
+
+//        var itemTotal = (decimal)variant.finalPrice * item.Quantity;
+
+//        subTotal += itemTotal;
+
+//        orderItems.Add(new OrderItem
+//        {
+//            Id = Guid.NewGuid(),
+//            ProductId = item.ProductId,
+//            ProductName = variant.productName,
+//            JewelleryType = variant.jewelleryType,
+//            MetalType = variant.metalType,
+//            StoneType = variant.stoneType,
+//            MetalWeight = variant.weight,
+//            MetalRate = variant.metalRate,
+//            MakingCharge = variant.makingCharge,
+//            ItemTotal = itemTotal
+//        });
+//    }
+
+//    var tax = Math.Round(subTotal * 0.03m, 2); // 3% GST example
+//    var total = subTotal + tax;
+
+//    var order = new Order
+//    {
+//        Id = Guid.NewGuid(),
+//        UserId = userId,
+//        OrderNumber = $"ORD-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}",
+//        Status = OrderStatus.PaymentPending,
+//        SubTotal = subTotal,
+//        TaxAmount = tax,
+//        DiscountAmount = 0,
+//        TotalAmount = total,
+//        CreatedAt = DateTime.UtcNow,
+//        Items = orderItems,
+//        ShippingAddress = await db.CopyAddressSnapshot(dto.ShippingAddressId),
+//        BillingAddress = await db.CopyAddressSnapshot(dto.BillingAddressId)
+//    };
+
+//    db.Orders.Add(order);
+//    await db.SaveChangesAsync();
+
+//    return Results.Ok(new
+//    {
+//        orderId = order.Id,
+//        orderNumber = order.OrderNumber,
+//        amount = order.TotalAmount,
+//        status = order.Status.ToString()
+//    });
+//})
+//.RequireAuthorization();
+
+const decimal PRICE_TOLERANCE = 100m; // ₹100
+
+app.MapPost("/api/orders", async (
+    CreateOrderRequestDto dto,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IHttpClientFactory httpFactory
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(
+        user.FindFirstValue(ClaimTypes.NameIdentifier)!
+    );
+
+    if (dto.Items.Count == 0)
+        return Results.BadRequest("Order must contain items");
+
+    var productClient = httpFactory.CreateClient("ProductService");
+
+    decimal subTotal = 0;
+    var orderItems = new List<OrderItem>();
+
+    bool requiresConfirmation = false;
+
+    foreach (var item in dto.Items)
+    {
+        VariantSnapshotDto? variant;
+
+        try
+        {
+            variant = await productClient.GetFromJsonAsync<VariantSnapshotDto>(
+                $"/api/internal/variants/{item.ProductId}"
+            );
+        }
+        catch
+        {
+            return Results.BadRequest("Invalid product variant");
+        }
+
+        if (variant == null)
+            return Results.BadRequest("Invalid product variant");
+
+        if (variant.PurchaseIntent == 1)
+            requiresConfirmation = true;
+
+        var authoritativePrice = variant.FinalPrice;
+        var clientPrice = item.ClientUnitPrice;
+
+        if (Math.Abs(authoritativePrice - clientPrice) > 100m)
+        {
+            return Results.Conflict(new
+            {
+                error = "PRICE_CHANGED",
+                variantId = item.ProductId,
+                oldPrice = clientPrice,
+                newPrice = authoritativePrice
+            });
+        }
+
+        var itemTotal = authoritativePrice * item.Quantity;
+        subTotal += itemTotal;
+
+        orderItems.Add(new OrderItem
+        {
+            Id = Guid.NewGuid(),
+            ProductId = variant.ProductId,
+            ProductName = variant.ProductName,
+            JewelleryType = variant.JewelleryType,
+            MetalType = variant.MetalType,
+            MetalWeight = variant.WeightInGrams,
+            MetalRate = variant.MetalRate,
+            MakingCharge = variant.MakingCharge,
+            HsnCode = variant.HsnCode ?? "9999",
+            SacCode = variant.SacCode ?? "9999",
+            ItemTotal = itemTotal
+        });
+    }
+
+    var tax = Math.Round(subTotal * 0.03m, 2);
+    var total = subTotal + tax;
+
+    bool isCOD = dto.PaymentMethod == "COD";
+
+    var status =
+        isCOD
+            ? OrderStatus.PendingCODConfirmation
+            : requiresConfirmation
+                ? OrderStatus.PendingConfirmation
+                : OrderStatus.PaymentPending;
+
+    var order = new Order
+    {
+        Id = Guid.NewGuid(),
+        UserId = userId,
+        OrderNumber = $"ORD-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}",
+        Status = status,
+        SubTotal = subTotal,
+        TaxAmount = tax,
+        DiscountAmount = 0,
+        TotalAmount = total,
+        CreatedAt = DateTime.UtcNow,
+        Items = orderItems,
+        ShippingAddress = await db.CopyAddressSnapshot(dto.ShippingAddressId),
+        BillingAddress = await db.CopyAddressSnapshot(dto.BillingAddressId),
+        PaymentInitiatedAt = isCOD || requiresConfirmation ? null : DateTime.UtcNow,
+        PaymentExpiresAt = isCOD || requiresConfirmation
+            ? null
+            : DateTime.UtcNow.AddMinutes(15)
+    };
+
+    db.Orders.Add(order);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        orderId = order.Id,
+        orderNumber = order.OrderNumber,
+        amount = order.TotalAmount,
+        status = order.Status.ToString(),
+        requiresConfirmation,
+        paymentExpiresAt = order.PaymentExpiresAt
+    });
+})
+.RequireAuthorization();
+
+
+
+app.MapGet("/api/orders/{orderId}/invoice", async (
+    Guid orderId,
+    IInvoiceService invoiceService
+) =>
+{
+    var pdf = invoiceService.GenerateInvoicePdf(orderId);
+
+    return Results.File(
+        pdf,
+        "application/pdf",
+        $"Invoice-{orderId}.pdf"
+    );
+})
+.RequireAuthorization();
+
+app.MapPost("/api/admin/orders/{orderId}/refund",
+async Task<IResult> (
+    Guid orderId,
+    RefundRequestDto dto,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IHttpClientFactory httpClientFactory
+) =>
+{
+    var role = user.FindFirstValue(ClaimTypes.Role);
+
+    if (role != "Admin")
+    {
+        return Results.Forbid();
+    }
+
+    var order = await db.Orders
+        .FirstOrDefaultAsync(o => o.Id == orderId);
+
+    if (order == null)
+    {
+        return Results.NotFound("Order not found");
+    }
+
+    if (order.Status != OrderStatus.Paid)
+    {
+        return Results.BadRequest("Only PAID orders can be refunded");
+    }
+
+    // 1️⃣ Audit trail
+    var audit = new RefundAudit
+    {
+        Id = Guid.NewGuid(),
+        OrderId = order.Id,
+        Reason = dto.Reason,
+        Notes = dto.Notes,
+        ActionBy = user.FindFirstValue(ClaimTypes.Email) ?? "admin",
+        CreatedAt = DateTime.UtcNow
+    };
+
+    db.RefundAudits.Add(audit);
+
+    // 2️⃣ Update order state
+    order.Status = OrderStatus.Refunded;
+
+    await db.SaveChangesAsync();
+
+    // 3️⃣ Notify PaymentService
+    var client = httpClientFactory.CreateClient();
+
+    await client.PostAsJsonAsync(
+        $"http://paymentservice/api/admin/refunds",
+        new
+        {
+            orderId = order.Id,
+            amount = order.TotalAmount,
+            reason = dto.Reason
+        }
+    );
+
+    return Results.Ok(new
+    {
+        message = "Refund initiated successfully"
+    });
+})
+.RequireAuthorization();
+
+
+
+app.MapGet("/api/internal/orders/{orderId:guid}/payable", async (
+    Guid orderId,
+    OrderDbContext db
+) =>
+{
+    var order = await db.Orders
+        .Where(o =>
+            o.Id == orderId &&
+            (o.Status == OrderStatus.Created ||
+             o.Status == OrderStatus.PaymentPending))
+        .Select(o => new
+        {
+            o.Id,
+            o.TotalAmount,
+            Status = o.Status.ToString()
+        })
+        .FirstOrDefaultAsync();
+
+    if (order == null)
+        return Results.NotFound();
+
+    return Results.Ok(new
+    {
+        orderId = order.Id,
+        totalAmount = order.TotalAmount,
+        status = order.Status
+    });
+});
+
+//app.MapPost("/api/orders/{orderId}/pay", async (
+//    Guid orderId,
+//    InitiatePaymentRequestDto dto,
+//    ClaimsPrincipal user,
+//    OrderDbContext db,
+//    IHttpClientFactory httpClientFactory
+//) =>
+//{
+//    var userId = Guid.Parse(
+//        user.FindFirstValue(ClaimTypes.NameIdentifier)!
+//    );
+
+//    var order = await db.Orders
+//        .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == userId);
+
+//    if (order == null)
+//        return Results.NotFound("Order not found");
+
+//    if (order.Status != OrderStatus.PaymentPending)
+//        return Results.BadRequest("Order not payable");
+
+//    var paymentClient = httpClientFactory.CreateClient("PaymentService");
+
+//    var res = await paymentClient.PostAsJsonAsync(
+//        "/api/payments/initiate",
+//        new
+//        {
+//            orderId = order.Id,
+//            amount = order.TotalAmount,
+//            method = dto.Method,
+//            provider = dto.Provider
+//        });
+
+//    if (!res.IsSuccessStatusCode)
+//        return Results.Problem("Payment initiation failed");
+
+//    var payment = await res.Content.ReadFromJsonAsync<object>();
+
+//    return Results.Ok(payment);
+//})
+//.RequireAuthorization();
+
+app.MapGet("/api/orders/{orderId:guid}", async (
+    Guid orderId,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(
+        user.FindFirstValue(ClaimTypes.NameIdentifier)!
+    );
+
+    var order = await db.Orders
+    .AsNoTracking()
+        .Include(o => o.Items)
+        .Where(o => o.Id == orderId && o.UserId == userId)
+        .Select(o => new
+        {
+            orderId = o.Id,
+            orderNumber = o.OrderNumber,
+            status = o.Status.ToString(),
+            totalAmount = o.TotalAmount,
+            createdAt = o.CreatedAt,
+            paymentExpiresAt = o.PaymentExpiresAt,   // 🆕 REQUIRED
+            items = o.Items.Select(i => new
+            {
+                productName = i.ProductName,
+                quantity = i.Quantity,
+                itemTotal = i.ItemTotal
+            }),
+            shippingAddress = o.ShippingAddress
+        })
+        .FirstOrDefaultAsync();
+
+    if (order == null)
+        return Results.NotFound();
+
+    return Results.Ok(order);
+})
+.RequireAuthorization();
+
+app.MapPost("/api/orders/validate-price", async (
+    ValidateOrderPriceRequest dto,
+    ClaimsPrincipal user,
+    IHttpClientFactory httpFactory
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    if (dto.Items.Count == 0)
+        return Results.BadRequest("No items to validate");
+
+    var productClient = httpFactory.CreateClient("ProductService");
+
+    decimal recalculatedTotal = 0;
+    decimal clientTotal = 0;
+
+    foreach (var item in dto.Items)
+    {
+        VariantSnapshotDto? variant;
+
+        try
+        {
+            variant = await productClient.GetFromJsonAsync<VariantSnapshotDto>(
+                $"/api/internal/variants/{item.ProductId}"
+            );
+        }
+        catch
+        {
+            return Results.BadRequest("Invalid product variant");
+        }
+
+        if (variant == null)
+            return Results.BadRequest("Invalid product variant");
+
+        var freshUnitPrice = variant.FinalPrice;
+
+        var diff = Math.Abs(freshUnitPrice - item.ClientUnitPrice);
+
+        if (diff > PRICE_TOLERANCE)
+        {
+            return Results.Conflict(new
+            {
+                error = "PRICE_CHANGED",
+                variantId = item.ProductId,
+                oldPrice = item.ClientUnitPrice,
+                newPrice = freshUnitPrice,
+                message = "Price has changed. Please review updated price."
+            });
+        }
+
+        clientTotal += item.ClientUnitPrice * item.Quantity;
+        recalculatedTotal += freshUnitPrice * item.Quantity;
+    }
+
+    return Results.Ok(new
+    {
+        status = "VALID",
+        total = recalculatedTotal
+    });
+})
+.RequireAuthorization();
+
+app.MapPost("/api/admin/orders/{orderId:guid}/status", async (
+    Guid orderId,
+    AdminUpdateOrderStatusDto dto,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    if (order == null)
+        return Results.NotFound("Order not found");
+
+    if (!OrderStatusTransitionValidator.CanTransition(order.Status, dto.NewStatus))
+    {
+        return Results.BadRequest(new
+        {
+            message = $"Invalid transition from {order.Status} to {dto.NewStatus}"
+        });
+    }
+
+    order.Status = dto.NewStatus;
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        orderId = order.Id,
+        oldStatus = order.Status.ToString(),
+        newStatus = dto.NewStatus.ToString()
+    });
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+
+app.MapGet("/api/orders/{orderId:guid}/tracking", async (
+    Guid orderId,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(
+        user.FindFirstValue(ClaimTypes.NameIdentifier)!
+    );
+
+    var order = await db.Orders
+        .AsNoTracking()
+        .Where(o => o.Id == orderId && o.UserId == userId)
+        .Select(o => new
+        {
+            o.Id,
+            o.OrderNumber,
+            o.Status,
+            o.CreatedAt,
+            o.PromisedDeliveryFrom,
+            o.PromisedDeliveryTo,
+            o.PromiseBasis
+        })
+        .FirstOrDefaultAsync();
+
+    if (order == null)
+        return Results.NotFound();
+
+    var response = new OrderTrackingDto
+    {
+        OrderId = order.Id,
+        OrderNumber = order.OrderNumber,
+        CurrentStatus = order.Status,
+        CreatedAt = order.CreatedAt,
+
+        DeliveryPromise = new DeliveryPromiseDto
+        {
+            From = order.PromisedDeliveryFrom,
+            To = order.PromisedDeliveryTo,
+            Basis = order.PromiseBasis.ToString()
+        },
+
+        Timeline = OrderTimelineBuilder.Build(order.Status)
+    };
+
+    return Results.Ok(response);
+})
+.RequireAuthorization();
+
+app.MapPost("/api/admin/orders/{orderId:guid}/notes", async (
+    Guid orderId,
+    AddOrderNoteDto dto,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var orderExists = await db.Orders.AnyAsync(o => o.Id == orderId);
+    if (!orderExists)
+        return Results.NotFound("Order not found");
+
+    var note = new OrderAdminNote
+    {
+        Id = Guid.NewGuid(),
+        OrderId = orderId,
+        Note = dto.Note,
+        CreatedBy = user.Identity?.Name ?? "admin",
+        CreatedAt = DateTime.UtcNow
+    };
+
+    db.OrderAdminNotes.Add(note);
+    await db.SaveChangesAsync();
+
+    return Results.Ok();
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+app.MapGet("/api/admin/orders/{orderId:guid}/notes", async (
+    Guid orderId,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var notes = await db.OrderAdminNotes
+        .Where(n => n.OrderId == orderId)
+        .OrderByDescending(n => n.CreatedAt)
+        .Select(n => new
+        {
+            n.Id,
+            n.Note,
+            n.CreatedBy,
+            n.CreatedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(notes);
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+app.MapPost("/api/admin/orders/{orderId:guid}/confirm", async (
+    Guid orderId,
+    OrderDbContext db,
+    IHttpClientFactory httpFactory,
+    ClaimsPrincipal user
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.PendingConfirmation)
+        return Results.BadRequest("Order not pending confirmation");
+
+    order.Status = OrderStatus.PaymentPending;
+    order.PaymentInitiatedAt = DateTime.UtcNow;
+    order.PaymentExpiresAt = DateTime.UtcNow.AddMinutes(15);
+
+    db.OrderAdminNotes.Add(new OrderAdminNote
+    {
+        Id = Guid.NewGuid(),
+        OrderId = order.Id,
+        Note = "Design confirmed. Payment enabled.",
+        CreatedBy = "SYSTEM",
+        CreatedAt = DateTime.UtcNow
+    });
+
+    await db.SaveChangesAsync();
+
+    // Optional payment link generation
+    string? paymentUrl = null;
+
+    var paymentClient = httpFactory.CreateClient("PaymentService");
+    var res = await paymentClient.PostAsJsonAsync(
+        "/api/payments/create-link",
+        new { orderId = order.Id, amount = order.TotalAmount }
+    );
+
+    if (res.IsSuccessStatusCode)
+    {
+        var link = await res.Content.ReadFromJsonAsync<PaymentLinkResponse>();
+        paymentUrl = link?.PaymentUrl;
+    }
+
+    return Results.Ok(new { paymentUrl });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+
+app.MapPost("/api/admin/orders/{orderId:guid}/resend-payment-link", async (
+    Guid orderId,
+    OrderDbContext db,
+    IHttpClientFactory httpFactory
+) =>
+{
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound("Order not found");
+
+    if (order.Status == OrderStatus.PendingConfirmation)
+    {
+        order.Status = OrderStatus.PaymentPending;
+        order.PaymentInitiatedAt = DateTime.UtcNow;
+        order.PaymentExpiresAt = DateTime.UtcNow.AddMinutes(15);
+    }
+
+    if (order.Status != OrderStatus.PaymentPending &&
+        order.Status != OrderStatus.PendingConfirmation)
+    {
+        return Results.BadRequest("Payment link cannot be resent for this order");
+    }
+
+    order.PaymentRetryCount += 1;
+    order.IsPaymentExpired = false;
+    order.PaymentExpiresAt = DateTime.UtcNow.AddMinutes(15);
+    await db.SaveChangesAsync();
+
+    var paymentClient = httpFactory.CreateClient("PaymentService");
+
+    var response = await paymentClient.PostAsJsonAsync(
+        "/api/payments/create-link",
+        new
+        {
+            orderId = order.Id,
+            amount = order.TotalAmount,
+            currency = "INR"
+        }
+    );
+
+    if (!response.IsSuccessStatusCode)
+        return Results.Problem("Failed to create payment link");
+
+    var result = await response.Content.ReadFromJsonAsync<PaymentLinkResponse>();
+
+    return Results.Ok(new
+    {
+        paymentUrl = result!.PaymentUrl
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+app.MapPost("/api/orders/delivery-promise/preview", async (
+    DeliveryPromisePreviewRequestDto dto,
+    IHttpClientFactory httpFactory
+) =>
+{
+    if (dto.Items.Count == 0)
+        return Results.BadRequest();
+
+    // 🔒 This is a PREVIEW — advisory only
+    // No DB writes, no order creation
+
+    // Very conservative default logic
+    var now = DateTime.UtcNow.Date;
+
+    var from = now.AddDays(7);
+    var to = now.AddDays(10);
+
+    return Results.Ok(new
+    {
+        from,
+        to,
+        basis = "Standard manufacturing & QC timeline"
+    });
+});
+
+app.MapPost("/api/admin/orders/{orderId:guid}/confirm-cod", async (
+    Guid orderId,
+    OrderDbContext db,
+    ClaimsPrincipal user
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.PendingCODConfirmation)
+        return Results.BadRequest("Order not awaiting COD confirmation");
+
+    order.Status = OrderStatus.Processing;
+
+    db.OrderAdminNotes.Add(new OrderAdminNote
+    {
+        Id = Guid.NewGuid(),
+        OrderId = order.Id,
+        Note = "COD confirmed via phone call",
+        CreatedBy = user.Identity?.Name ?? "admin",
+        CreatedAt = DateTime.UtcNow
+    });
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok();
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+
+app.Run();
+
+record ValidateOrderPriceRequest(
+    List<ValidateOrderItemDto> Items
+);
+
+record ValidateOrderItemDto(
+    Guid ProductId,
+    int Quantity,
+    decimal ClientUnitPrice
+);
+
+record AddOrderNoteDto(string Note);
+
+record PaymentLinkResponse(string PaymentUrl);
+
+record PaymentExpiredNotification(
+    Guid OrderId,
+    Guid UserId,
+    decimal Amount,
+    DateTime ExpiredAt
+);
+
+record DeliveryPromisePreviewRequestDto(
+    List<DeliveryPromisePreviewItemDto> Items
+);
+
+record DeliveryPromisePreviewItemDto(
+    Guid ProductId,
+    int Quantity
+);

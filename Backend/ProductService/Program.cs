@@ -4,6 +4,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Microsoft.OpenApi.Models;
 using ProductService.Data;
+using ProductService.Data.Enums;
 using ProductService.DTOs;
 using ProductService.Models;
 using ProductService.Service;
@@ -64,6 +65,7 @@ builder.Services.AddHttpClient("ImageService", (sp, client) =>
 
 builder.Services.AddScoped<PriceRefreshService>();
 builder.Services.AddScoped<MarketRateService>();
+builder.Services.AddScoped<DiamondRateService>();
 
 
 // -------------------- DATABASE --------------------
@@ -121,6 +123,122 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 // -------------------- MINIMAL APIs --------------------
+
+app.MapGet("/api/products", async (
+    string? search,
+    Guid? categoryId,
+    ProductDbContext db
+) =>
+{
+    var query = db.Products
+        .Include(p => p.Images)
+        .Include(p => p.Variants)
+        .Include(p => p.Category)
+        .AsQueryable();
+
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        query = query.Where(p =>
+            p.Name.ToLower().Contains(search.ToLower()));
+    }
+
+    if (categoryId.HasValue)
+    {
+        query = query.Where(p => p.CategoryId == categoryId);
+    }
+
+    var products = await query
+        .Select(p => new ProductListItemDto
+        {
+            ProductId = p.Id,
+            Name = p.Name,
+            Category = p.Category.Name,
+            PrimaryImageUrl = p.Images
+                .Where(i => i.IsPrimary)
+                .Select(i => i.ImageUrl)
+                .FirstOrDefault() ?? "",
+            StartingPrice = p.Variants
+                .OrderBy(v => v.FinalPrice)
+                .Select(v => v.FinalPrice)
+                .First()
+        })
+        .ToListAsync();
+
+    return Results.Ok(products);
+});
+
+
+
+app.MapGet("/api/products/{productId:guid}", async (
+    Guid productId,
+    ProductDbContext db
+) =>
+{
+    var product = await db.Products
+        .Include(p => p.Images)
+        .Include(p => p.Variants)
+            .ThenInclude(v => v.MetalPurity)
+                .ThenInclude(mp => mp.Metal)
+        .Include(p => p.Category)
+        .FirstOrDefaultAsync(p => p.Id == productId);
+
+    if (product == null)
+        return Results.NotFound();
+
+    var dto = new ProductDetailsDto
+    {
+        ProductId = product.Id,
+        Name = product.Name,
+        Description = product.Description,
+        Category = product.Category.Name,
+        Images = product.Images
+            .OrderByDescending(i => i.IsPrimary)
+            .Select(i => i.ImageUrl)
+            .ToList(),
+        Variants = product.Variants.Select(v => new ProductVariantDto
+        {
+            VariantId = v.Id,
+            MetalName = v.MetalPurity.Metal.Name,
+            PurityName = v.MetalPurity.Name,
+            WeightInGrams = v.WeightInGrams,
+            PurchaseIntent = v.PurchaseIntent,
+            FinalPrice = v.FinalPrice
+        }).ToList()
+    };
+
+    return Results.Ok(dto);
+});
+
+
+app.MapGet("/api/internal/variants/{variantId:guid}", async (
+    Guid variantId,
+    ProductDbContext db
+) =>
+{
+    var variant = await db.ProductVariants
+    .Include(v => v.Product)
+        .ThenInclude(p => p.Category)
+    .Include(v => v.MetalPurity)
+        .ThenInclude(mp => mp.Metal)
+    .FirstOrDefaultAsync(v => v.Id == variantId);
+
+
+    if (variant == null)
+        return Results.NotFound();
+
+    return Results.Ok(new VariantSnapshotDto
+    {
+        VariantId = variant.Id,
+        ProductId = variant.ProductId,
+        ProductName = variant.Product.Name,
+        MetalType = variant.MetalPurity.Metal.Name,
+        JewelleryType = variant.Product.Category.Name,
+        WeightInGrams = variant.WeightInGrams,
+        FinalPrice = variant.FinalPrice
+    });
+});
+
+
 
 // POST: /api/products/{productId}/images (ADMIN)
 app.MapPost("/api/products/{productId:guid}/images", async (
@@ -190,7 +308,8 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
         ProductId = productId,
         MetalPurityId = req.MetalPurityId,
         WeightInGrams = req.WeightInGrams,
-        MakingChargePerGram = req.MakingChargePerGram
+        MakingChargePerGram = req.MakingChargePerGram,
+        PurchaseIntent = req.PurchaseIntent
     };
 
     variant.FinalPrice = PriceCalculator.Calculate(db, variant);
@@ -255,6 +374,43 @@ app.MapPost("/api/admin/market-rates", async (
     return Results.Ok($"{purity.Metal.Name} price updated manually");
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+app.MapGet("/api/products/search", async (
+    string? q,
+    Guid? categoryId,
+    Guid? metalId,
+    ProductDbContext db
+) =>
+{
+    var query = db.Products.AsQueryable();
+
+    if (!string.IsNullOrWhiteSpace(q))
+        query = query.Where(p =>
+            p.Name.ToLower().Contains(q.ToLower()));
+
+    if (categoryId.HasValue)
+        query = query.Where(p => p.CategoryId == categoryId);
+
+    if (metalId.HasValue)
+        query = query.Where(p =>
+            p.Variants.Any(v => v.MetalPurity.MetalId == metalId));
+
+    var result = await query
+        .Select(p => new ProductListItemDto
+        {
+            ProductId = p.Id,
+            Name = p.Name,
+            Category = p.Category.Name,
+            PrimaryImageUrl = p.Images
+                .Where(i => i.IsPrimary)
+                .Select(i => i.ImageUrl)
+                .FirstOrDefault() ?? "",
+            StartingPrice = p.Variants.Min(v => v.FinalPrice)
+        })
+        .ToListAsync();
+
+    return Results.Ok(result);
+});
 
 
 app.MapPost("/api/admin/products", async (
@@ -321,7 +477,8 @@ app.MapPost("/api/admin/products", async (
                 ProductId = product.Id,
                 MetalPurityId = dto.PurityId,
                 WeightInGrams = dto.WeightInGrams,
-                MakingChargePerGram = dto.MakingChargePerGram
+                MakingChargePerGram = dto.MakingChargePerGram,
+                PurchaseIntent = dto.PurchaseIntent
             };
 
             // ✅ price comes ONLY from DB + calculation
@@ -513,6 +670,152 @@ app.MapPost("/api/admin/categories", async (
     return Results.Ok();
 });
 
+app.MapPost("/internal/variants/resolve", async (
+    List<Guid> variantIds,
+    ProductDbContext db
+) =>
+{
+    var variants = await db.ProductVariants
+        .Include(v => v.Product)
+        .Include(v => v.MetalPurity)
+            .ThenInclude(mp => mp.Metal)
+        .Where(v => variantIds.Contains(v.Id))
+        .ToListAsync();
+
+    if (variants.Count != variantIds.Count)
+        return Results.BadRequest("One or more variants not found");
+
+    var marketRates = await db.MarketRates
+        .Where(r => variants.Select(v => v.MetalPurityId)
+            .Contains(r.MetalPurityId))
+        .ToListAsync();
+
+    var response = variants.Select(v =>
+    {
+        var rate = marketRates
+            .Where(r => r.MetalPurityId == v.MetalPurityId)
+            .OrderByDescending(r => r.UpdatedAt)
+            .First();
+
+        return new InternalVariantDto
+        {
+            VariantId = v.Id,
+            ProductId = v.ProductId,
+            ProductName = v.Product.Name,
+
+            JewelleryType = v.Product.Category.Name,
+            MetalType = v.MetalPurity.Metal.Name,
+            Purity = v.MetalPurity.Name,
+
+            MetalWeight = v.WeightInGrams,
+            MetalRate = rate.PricePerGram,
+
+            StoneWeight = 0,
+            StoneRate = 0,
+
+            MakingCharge = v.WeightInGrams * v.MakingChargePerGram,
+            FinalPrice = v.FinalPrice
+        };
+    });
+
+    return Results.Ok(response);
+})
+.RequireAuthorization()
+.WithTags("INTERNAL");
+
+app.MapPost("/api/admin/diamond-rates", async (
+    UpsertDiamondRateRequest req,
+    DiamondRateService service
+) =>
+{
+    await service.UpsertRateAsync(
+        req.Cut.Trim(),
+        req.Color.Trim(),
+        req.Clarity.Trim(),
+        req.RatePerCarat
+    );
+
+    return Results.Ok("Diamond rate updated successfully");
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+app.MapGet("/api/admin/diamond-rates", async (
+    ProductDbContext db
+) =>
+{
+    var data = await db.DiamondRates
+        .OrderBy(r => r.Cut)
+        .ThenBy(r => r.Color)
+        .ThenBy(r => r.Clarity)
+        .Select(r => new
+        {
+            r.Id,
+            r.Cut,
+            r.Color,
+            r.Clarity,
+            r.RatePerCarat,
+            r.UpdatedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(data);
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+app.MapGet("/api/admin/market-rates/{metalPurityId:guid}", async (
+    Guid metalPurityId,
+    ProductDbContext db
+) =>
+{
+    var rate = await db.MarketRates
+        .Where(r => r.MetalPurityId == metalPurityId)
+        .OrderByDescending(r => r.UpdatedAt)
+        .Select(r => new
+        {
+            r.MetalPurityId,
+            r.PricePerGram,
+            r.UpdatedAt
+        })
+        .FirstOrDefaultAsync();
+
+    if (rate == null)
+        return Results.NotFound("Market rate not set");
+
+    return Results.Ok(rate);
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+app.MapGet("/api/admin/diamond-rates/lookup", async (
+    string cut,
+    string color,
+    string clarity,
+    ProductDbContext db
+) =>
+{
+    var rate = await db.DiamondRates
+        .Where(r =>
+            r.Cut == cut &&
+            r.Color == color &&
+            r.Clarity == clarity)
+        .OrderByDescending(r => r.UpdatedAt)
+        .Select(r => new
+        {
+            r.Cut,
+            r.Color,
+            r.Clarity,
+            r.RatePerCarat,
+            r.UpdatedAt
+        })
+        .FirstOrDefaultAsync();
+
+    if (rate == null)
+        return Results.Ok(null);
+
+    return Results.Ok(rate);
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+
 
 
 // -------------------- SEED (DEV ONLY) --------------------
@@ -549,7 +852,8 @@ record UpdateProductRequest(
 record CreateVariantRequest(
     Guid MetalPurityId,
     decimal WeightInGrams,
-    decimal MakingChargePerGram
+    decimal MakingChargePerGram,
+    PurchaseIntent PurchaseIntent
 );
 
 record UpsertMarketRateRequest(
@@ -560,6 +864,13 @@ record UpsertMarketRateRequest(
 record BaseMarketRateRequest(
     Guid MetalPurityId,
     decimal PricePerGram
+);
+
+record UpsertDiamondRateRequest(
+    string Cut,
+    string Color,
+    string Clarity,
+    decimal RatePerCarat
 );
 
 

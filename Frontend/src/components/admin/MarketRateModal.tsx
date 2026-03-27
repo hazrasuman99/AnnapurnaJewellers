@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import DiamondRateSection from "../../pages/admin/DiamondRateSection";
 
 interface Props {
   open: boolean;
@@ -7,7 +8,7 @@ interface Props {
 
 interface Metal {
   id: string;
-  name: string; // Gold / Silver / Diamond
+  name: string; // Gold / Silver
 }
 
 interface Purity {
@@ -22,7 +23,7 @@ export default function MarketRateModal({ open, onClose }: Props) {
   const [purities, setPurities] = useState<Purity[]>([]);
 
   const [metalId, setMetalId] = useState("");
-  const [metalName, setMetalName] = useState(""); // 👈 derived from DB
+  const [metalName, setMetalName] = useState("");
 
   const [goldPrice, setGoldPrice] = useState("");
   const [manualRates, setManualRates] = useState<Record<string, string>>({});
@@ -30,7 +31,7 @@ export default function MarketRateModal({ open, onClose }: Props) {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
 
-  const normalizedMetal = metalName?.toLowerCase() || "";
+  const normalizedMetal = metalName.toLowerCase();
 
   /* ---------- Load metals ---------- */
   useEffect(() => {
@@ -38,7 +39,10 @@ export default function MarketRateModal({ open, onClose }: Props) {
 
     fetch(`${API_BASE}/api/master/metals`)
       .then((r) => r.json())
-      .then(setMetals);
+      .then((data) =>
+        // 🚫 Exclude Diamond from this modal
+        setMetals(data.filter((m: Metal) => m.name !== "Diamond")),
+      );
   }, [open]);
 
   /* ---------- Load purities ---------- */
@@ -76,10 +80,8 @@ export default function MarketRateModal({ open, onClose }: Props) {
       setLoading(true);
       setMessage("");
 
-      const metal = metalName.toLowerCase();
-
-      // 🔸 GOLD → only base purity
-      if (metal === "gold") {
+      // 🔸 GOLD → base purity only
+      if (normalizedMetal === "gold") {
         if (!goldPrice) {
           setMessage("Enter gold base price");
           return;
@@ -107,8 +109,8 @@ export default function MarketRateModal({ open, onClose }: Props) {
         });
       }
 
-      // 🔸 SILVER / DIAMOND → manual per purity
-      if (metal === "silver" || metal === "diamond") {
+      // 🔸 SILVER → manual per purity
+      if (normalizedMetal === "silver") {
         for (const purity of purities) {
           const price = manualRates[purity.id];
           if (!price) continue;
@@ -136,7 +138,7 @@ export default function MarketRateModal({ open, onClose }: Props) {
     }
   }
 
-  /* ---------- UI helpers ---------- */
+  /* ---------- UI ---------- */
 
   function renderGold() {
     return (
@@ -152,19 +154,13 @@ export default function MarketRateModal({ open, onClose }: Props) {
           onChange={(e) => setGoldPrice(e.target.value)}
         />
         <p className="text-sm text-gray-600 mt-2">
-          ℹ️ 22K and 18K prices auto-calculate
+          ℹ️ 22K and 18K prices auto-calculate automatically
         </p>
       </>
     );
   }
 
   function renderManualRates(title: string, unit: string) {
-    if (purities.length === 0) {
-      return (
-        <p className="text-sm text-gray-500">No pricing categories found</p>
-      );
-    }
-
     return (
       <>
         <h3 className="font-semibold mb-2">{title}</h3>
@@ -186,8 +182,6 @@ export default function MarketRateModal({ open, onClose }: Props) {
       </>
     );
   }
-
-  /* ---------- Render ---------- */
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
@@ -226,8 +220,6 @@ export default function MarketRateModal({ open, onClose }: Props) {
         {normalizedMetal === "gold" && renderGold()}
         {normalizedMetal === "silver" &&
           renderManualRates("Silver Prices (₹ / gram)", "gram")}
-        {normalizedMetal === "diamond" &&
-          renderManualRates("Diamond Prices (₹ / carat)", "carat")}
 
         <button
           onClick={handleSubmit}
@@ -238,6 +230,9 @@ export default function MarketRateModal({ open, onClose }: Props) {
         </button>
 
         {message && <p className="text-center text-sm mt-3">{message}</p>}
+
+        {/* 💎 Diamond handled separately */}
+        <DiamondRateSection />
       </div>
     </div>
   );

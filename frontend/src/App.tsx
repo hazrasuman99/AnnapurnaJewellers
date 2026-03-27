@@ -5,6 +5,7 @@ import SignUpModal from "./components/SignUpModal";
 import ForgotPasswordModal from "./components/ForgotPasswordModal";
 import AppRoutes from "./routes";
 import { useState } from "react";
+import { CartProvider } from "./cart/contexts/CartContext";
 
 function App() {
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -13,31 +14,33 @@ function App() {
 
   return (
     <Router>
-      <Navbar
-        onLoginClick={() => setShowLoginModal(true)}
-        onSignUpClick={() => setShowSignUpModal(true)}
-      />
+      <CartProvider>
+        <Navbar
+          onLoginClick={() => setShowLoginModal(true)}
+          onSignUpClick={() => setShowSignUpModal(true)}
+        />
 
-      <AppRoutes />
+        <AppRoutes />
 
-      <LoginModal
-        show={showLoginModal}
-        onClose={() => setShowLoginModal(false)}
-        onForgotPasswordClick={() => {
-          setShowLoginModal(false);
-          setTimeout(() => setShowForgotPasswordModal(true), 300);
-        }}
-      />
+        <LoginModal
+          show={showLoginModal}
+          onClose={() => setShowLoginModal(false)}
+          onForgotPasswordClick={() => {
+            setShowLoginModal(false);
+            setTimeout(() => setShowForgotPasswordModal(true), 300);
+          }}
+        />
 
-      <SignUpModal
-        show={showSignUpModal}
-        onClose={() => setShowSignUpModal(false)}
-      />
+        <SignUpModal
+          show={showSignUpModal}
+          onClose={() => setShowSignUpModal(false)}
+        />
 
-      <ForgotPasswordModal
-        show={showForgotPasswordModal}
-        onClose={() => setShowForgotPasswordModal(false)}
-      />
+        <ForgotPasswordModal
+          show={showForgotPasswordModal}
+          onClose={() => setShowForgotPasswordModal(false)}
+        />
+      </CartProvider>
     </Router>
   );
 }
