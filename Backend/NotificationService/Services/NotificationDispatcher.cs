@@ -26,6 +26,7 @@ public class NotificationDispatcher(
     // Events that trigger WhatsApp in ADDITION to email (per PRD catalogue)
     private static readonly HashSet<string> WhatsAppEvents = new()
     {
+        // Order lifecycle
         NotificationEvent.OrderConfirmed,
         NotificationEvent.OrderShipped,
         NotificationEvent.OrderOutForDelivery,
@@ -35,6 +36,26 @@ public class NotificationDispatcher(
         NotificationEvent.BalancePaymentRequest,
         NotificationEvent.BackInStock,
         NotificationEvent.AdminHighValueAlert,
+
+        // MOD-22: OTP (WhatsApp-first — no email body for OTP, email fallback only)
+        NotificationEvent.OtpLogin,
+        NotificationEvent.OtpCheckout,
+
+        // MOD-22: Custom Orders
+        NotificationEvent.CustomOrderReceived,
+        NotificationEvent.CustomOrderQuoteSent,
+        NotificationEvent.CustomOrderInProduction,
+        NotificationEvent.CustomOrderReadyForApproval,
+        NotificationEvent.CustomOrderFulfilled,
+        NotificationEvent.CustomOrderCancelled,
+
+        // MOD-22: Gold Scheme
+        NotificationEvent.GoldSchemeInstalment,
+        NotificationEvent.GoldSchemeCompleted,
+        NotificationEvent.GoldSchemeWipPhoto,
+
+        // MOD-22: Promo (opted-in only, see MarketingEvents below)
+        NotificationEvent.PromoBroadcast,
     };
 
     // Critical events where WhatsApp failure → email fallback (FR-25-21)
@@ -43,6 +64,10 @@ public class NotificationDispatcher(
         NotificationEvent.OrderConfirmed,
         NotificationEvent.RefundInitiated,
         NotificationEvent.BalancePaymentRequest,
+        NotificationEvent.OtpLogin,
+        NotificationEvent.OtpCheckout,
+        NotificationEvent.CustomOrderQuoteSent,
+        NotificationEvent.GoldSchemeInstalment,
     };
 
     // Marketing events — skipped if user opted out
@@ -50,6 +75,8 @@ public class NotificationDispatcher(
     {
         NotificationEvent.ReviewInvitation,
         NotificationEvent.BackInStock,
+        NotificationEvent.PromoBroadcast,  // MOD-22
+        NotificationEvent.GoldSchemeWipPhoto,
     };
 
     // ── Public entry point ──────────────────────────────────────────────────

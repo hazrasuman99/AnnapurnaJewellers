@@ -17,6 +17,7 @@ public static class WhatsAppTemplateBuilder
     {
         return req.EventType switch
         {
+            // Order lifecycle
             NotificationEvent.OrderConfirmed       => OrderConfirmed(req),
             NotificationEvent.OrderShipped         => OrderShipped(req),
             NotificationEvent.OrderOutForDelivery  => OrderOutForDelivery(req),
@@ -26,7 +27,28 @@ public static class WhatsAppTemplateBuilder
             NotificationEvent.BalancePaymentRequest=> BalancePaymentRequest(req),
             NotificationEvent.AdminHighValueAlert  => AdminHighValueAlert(req),
             NotificationEvent.BackInStock          => BackInStock(req),
-            _                                      => GenericFallback(req)
+
+            // MOD-22: OTP
+            NotificationEvent.OtpLogin             => OtpLogin(req),
+            NotificationEvent.OtpCheckout          => OtpCheckout(req),
+
+            // MOD-22: Custom Orders
+            NotificationEvent.CustomOrderReceived        => CustomOrderReceived(req),
+            NotificationEvent.CustomOrderQuoteSent       => CustomOrderQuoteSent(req),
+            NotificationEvent.CustomOrderInProduction    => CustomOrderInProduction(req),
+            NotificationEvent.CustomOrderReadyForApproval=> CustomOrderReadyForApproval(req),
+            NotificationEvent.CustomOrderFulfilled       => CustomOrderFulfilled(req),
+            NotificationEvent.CustomOrderCancelled       => CustomOrderCancelled(req),
+
+            // MOD-22: Gold Scheme
+            NotificationEvent.GoldSchemeInstalment  => GoldSchemeInstalment(req),
+            NotificationEvent.GoldSchemeCompleted   => GoldSchemeCompleted(req),
+            NotificationEvent.GoldSchemeWipPhoto    => GoldSchemeWipPhoto(req),
+
+            // MOD-22: Promo
+            NotificationEvent.PromoBroadcast        => PromoBroadcast(req),
+
+            _                                       => GenericFallback(req)
         };
     }
 
@@ -117,4 +139,111 @@ public static class WhatsAppTemplateBuilder
             r.RecipientName,
             P("message", r, "Please check your account for updates.")
         });
+
+    // ── MOD-22: OTP ──────────────────────────────────────────────────────────
+    // Template: "Your {{1}} OTP for Annapurna Jewellers is *{{2}}*. Valid for 10 minutes. Do not share."
+
+    private static (string, IReadOnlyList<string>) OtpLogin(SendNotificationRequest r) =>
+        ("anj_otp_auth", new[]
+        {
+            "login",
+            P("otp", r, "------")
+        });
+
+    private static (string, IReadOnlyList<string>) OtpCheckout(SendNotificationRequest r) =>
+        ("anj_otp_auth", new[]
+        {
+            "checkout",
+            P("otp", r, "------")
+        });
+
+    // ── MOD-22: Custom Orders ─────────────────────────────────────────────────
+
+    private static (string, IReadOnlyList<string>) CustomOrderReceived(SendNotificationRequest r) =>
+        ("anj_custom_order_received", new[]
+        {
+            r.RecipientName,
+            P("requestNumber", r, "—"),
+            P("jewelleryType", r, "jewellery")
+        });
+
+    private static (string, IReadOnlyList<string>) CustomOrderQuoteSent(SendNotificationRequest r) =>
+        ("anj_custom_order_quoted", new[]
+        {
+            r.RecipientName,
+            P("requestNumber", r, "—"),
+            P("quotedAmount", r, "—"),
+            P("validUntil", r, ""),
+            P("reviewUrl", r, "")
+        });
+
+    private static (string, IReadOnlyList<string>) CustomOrderInProduction(SendNotificationRequest r) =>
+        ("anj_custom_order_production", new[]
+        {
+            r.RecipientName,
+            P("requestNumber", r, "—"),
+            P("estimatedDate", r, "")
+        });
+
+    private static (string, IReadOnlyList<string>) CustomOrderReadyForApproval(SendNotificationRequest r) =>
+        ("anj_custom_order_ready", new[]
+        {
+            r.RecipientName,
+            P("requestNumber", r, "—"),
+            P("approvalUrl", r, "")
+        });
+
+    private static (string, IReadOnlyList<string>) CustomOrderFulfilled(SendNotificationRequest r) =>
+        ("anj_custom_order_fulfilled", new[]
+        {
+            r.RecipientName,
+            P("requestNumber", r, "—"),
+            P("orderNumber", r, "")
+        });
+
+    private static (string, IReadOnlyList<string>) CustomOrderCancelled(SendNotificationRequest r) =>
+        ("anj_custom_order_cancelled", new[]
+        {
+            r.RecipientName,
+            P("requestNumber", r, "—"),
+            P("reason", r, "as requested")
+        });
+
+    // ── MOD-22: Gold Savings Scheme ──────────────────────────────────────────
+
+    private static (string, IReadOnlyList<string>) GoldSchemeInstalment(SendNotificationRequest r) =>
+        ("anj_gold_instalment_due", new[]
+        {
+            r.RecipientName,
+            P("schemeName", r, "Gold Savings"),
+            P("instalmentNumber", r, ""),
+            P("amount", r, "—"),
+            P("dueDate", r, ""),
+            P("payUrl", r, "")
+        });
+
+    private static (string, IReadOnlyList<string>) GoldSchemeCompleted(SendNotificationRequest r) =>
+        ("anj_gold_scheme_complete", new[]
+        {
+            r.RecipientName,
+            P("schemeName", r, "Gold Savings"),
+            P("totalWeight", r, "—"),
+            P("redeemUrl", r, "")
+        });
+
+    private static (string, IReadOnlyList<string>) GoldSchemeWipPhoto(SendNotificationRequest r) =>
+        ("anj_gold_wip_photo", new[]
+        {
+            r.RecipientName,
+            P("requestNumber", r, "—"),
+            P("message", r, "Your piece is coming along beautifully! 💍")
+        });
+
+    // ── MOD-22: Promo ─────────────────────────────────────────────────────────
+
+    private static (string, IReadOnlyList<string>) PromoBroadcast(SendNotificationRequest r) =>
+        (P("templateName", r, "anj_promo_generic"),
+         P("message", r, "") == ""
+            ? new[] { r.RecipientName }
+            : new[] { r.RecipientName, P("message", r, "") });
 }
