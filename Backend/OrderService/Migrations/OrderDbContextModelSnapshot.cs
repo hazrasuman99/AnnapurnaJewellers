@@ -788,6 +788,160 @@ namespace OrderService.Migrations
                     b.Navigation("StatusHistory");
                 });
 
+            // MOD-23: Shipment
+            modelBuilder.Entity("OrderService.Models.Shipment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ProviderShipmentId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AwbCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CourierName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CourierCode")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Type")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProviderStatus")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TrackingUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LabelUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ManifestUrl")
+                        .HasColumnType("text");
+
+                    b.Property<decimal?>("ChargedWeight")
+                        .HasColumnType("numeric(10,3)");
+
+                    b.Property<decimal?>("FreightAmount")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<DateTime?>("ExpectedDeliveryDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("PickedUpAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeliveredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("AttemptedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ReturnedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId")
+                        .HasDatabaseName("IX_Shipments_OrderId");
+
+                    b.HasIndex("AwbCode")
+                        .HasDatabaseName("IX_Shipments_AwbCode");
+
+                    b.HasIndex("ProviderShipmentId")
+                        .HasDatabaseName("IX_Shipments_ProviderShipmentId");
+
+                    b.ToTable("Shipments");
+                });
+
+            // MOD-23: ShipmentTrackingEvent
+            modelBuilder.Entity("OrderService.Models.ShipmentTrackingEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ShipmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ReceivedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ShipmentId")
+                        .HasDatabaseName("IX_ShipmentTrackingEvents_ShipmentId");
+
+                    b.HasIndex("ShipmentId", "OccurredAt")
+                        .HasDatabaseName("IX_ShipmentTrackingEvents_ShipmentId_OccurredAt");
+
+                    b.ToTable("ShipmentTrackingEvents");
+                });
+
+            // MOD-23: Shipment navigation
+            modelBuilder.Entity("OrderService.Models.Shipment", b =>
+                {
+                    b.HasOne("OrderService.Models.Order", "Order")
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+                    b.Navigation("TrackingEvents");
+                });
+
+            // MOD-23: ShipmentTrackingEvent navigation
+            modelBuilder.Entity("OrderService.Models.ShipmentTrackingEvent", b =>
+                {
+                    b.HasOne("OrderService.Models.Shipment", "Shipment")
+                        .WithMany("TrackingEvents")
+                        .HasForeignKey("ShipmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Shipment");
+                });
+
 #pragma warning restore 612, 618
         }
     }

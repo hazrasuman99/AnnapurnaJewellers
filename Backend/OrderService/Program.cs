@@ -11,6 +11,7 @@ using OrderService.Invoice.IService;
 using OrderService.Invoice.Service;
 using OrderService.Models;
 using OrderService.Services;
+using OrderService.Shipping;
 using QuestPDF.Infrastructure;
 using System.Security.Claims;
 using System.Text;
@@ -93,6 +94,9 @@ builder.Services.AddHttpClient("UserService", client =>
     client.BaseAddress = new Uri("http://localhost:5000"); // UserService
 });
 
+// MOD-23: Shiprocket shipping provider
+builder.Services.AddHttpClient("Shiprocket");
+builder.Services.AddScoped<IShippingProvider, ShiprocketProvider>();
 
 
 // =======================
@@ -3335,6 +3339,369 @@ record AdminSendQuoteRequest(
 record AdminFulfilCustomOrderRequest(Guid? LinkedOrderId);
 
 record CancelCustomOrderRequest(string Reason);
+
+// ════════════════════════════════════════════════════════════════════════════
+// MOD-23: Delivery Partner Integration
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── Admin: Create shipment for an order ──────────────────────────────────────
+app.MapPost("/api/admin/orders/{id:guid}/shipment", async (
+    Guid id,
+    CreateShipmentAdminRequest body,
+    OrderDbContext db,
+    IShippingProvider shipping,
+    HttpContext ctx) =>
+{
+    var userId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+
+    var order = await db.Orders
+        .Include(o => o.OrderItems)
+        .FirstOrDefaultAsync(o => o.Id == id);
+    if (order is null) return Results.NotFound();
+
+    // Prevent duplicate forward shipments
+    var existing = await db.Shipments
+        .FirstOrDefaultAsync(s => s.OrderId == id && s.Type == ShipmentType.Forward
+                                  && s.Status != ShipmentStatus.Cancelled);
+    if (existing is not null)
+        return Results.Conflict(new { error = "A forward shipment already exists for this order." });
+
+    var req = new CreateShipmentRequest(
+        OrderNumber:    order.OrderNumber,
+        CustomerName:   body.CustomerName,
+        CustomerPhone:  body.CustomerPhone,
+        CustomerEmail:  body.CustomerEmail,
+        AddressLine1:   body.AddressLine1,
+        AddressLine2:   body.AddressLine2,
+        City:           body.City,
+        State:          body.State,
+        PostalCode:     body.PostalCode,
+        Country:        body.Country ?? "India",
+        WeightKg:       body.WeightKg,
+        LengthCm:       body.LengthCm,
+        WidthCm:        body.WidthCm,
+        HeightCm:       body.HeightCm,
+        DeclaredValue:  body.DeclaredValue ?? order.TotalAmount,
+        PaymentMethod:  order.PaymentMethod ?? "prepaid"
+    );
+
+    CreateShipmentResult result;
+    try
+    {
+        result = await shipping.CreateShipmentAsync(req);
+    }
+    catch (ShippingProviderException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: 502);
+    }
+
+    var shipment = new Shipment
+    {
+        Id                 = Guid.NewGuid(),
+        OrderId            = id,
+        Provider           = shipping.ProviderKey,
+        ProviderShipmentId = result.ProviderShipmentId,
+        AwbCode            = result.AwbCode,
+        CourierName        = result.CourierName,
+        CourierCode        = result.CourierCode,
+        TrackingUrl        = result.TrackingUrl,
+        LabelUrl           = result.LabelUrl,
+        FreightAmount      = result.FreightAmount,
+        ExpectedDeliveryDate = result.ExpectedDeliveryDate,
+        Status             = result.AwbCode is not null ? ShipmentStatus.AwbAssigned : ShipmentStatus.Booked,
+        Type               = ShipmentType.Forward,
+        CreatedAt          = DateTime.UtcNow,
+        UpdatedAt          = DateTime.UtcNow,
+    };
+
+    db.Shipments.Add(shipment);
+    await db.SaveChangesAsync();
+
+    return Results.Created($"/api/admin/orders/{id}/shipment", shipment);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Get shipment detail for an order ──────────────────────────────────
+app.MapGet("/api/admin/orders/{id:guid}/shipment", async (
+    Guid id,
+    OrderDbContext db) =>
+{
+    var shipment = await db.Shipments
+        .Include(s => s.TrackingEvents.OrderByDescending(e => e.OccurredAt))
+        .Where(s => s.OrderId == id && s.Type == ShipmentType.Forward)
+        .OrderByDescending(s => s.CreatedAt)
+        .FirstOrDefaultAsync();
+
+    return shipment is null ? Results.NotFound() : Results.Ok(shipment);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Manually override shipment status ─────────────────────────────────
+app.MapPatch("/api/admin/shipments/{id:guid}/status", async (
+    Guid id,
+    ManualShipmentStatusRequest body,
+    OrderDbContext db) =>
+{
+    var shipment = await db.Shipments.FindAsync(id);
+    if (shipment is null) return Results.NotFound();
+
+    shipment.Status     = body.Status;
+    shipment.UpdatedAt  = DateTime.UtcNow;
+
+    if (body.Status == ShipmentStatus.PickedUp)   shipment.PickedUpAt  = DateTime.UtcNow;
+    if (body.Status == ShipmentStatus.Delivered)  shipment.DeliveredAt = DateTime.UtcNow;
+    if (body.Status == ShipmentStatus.DeliveryAttempted) shipment.AttemptedAt = DateTime.UtcNow;
+    if (body.Status == ShipmentStatus.RtoDelivered) shipment.ReturnedAt = DateTime.UtcNow;
+
+    if (!string.IsNullOrWhiteSpace(body.Note))
+    {
+        db.ShipmentTrackingEvents.Add(new ShipmentTrackingEvent
+        {
+            Id          = Guid.NewGuid(),
+            ShipmentId  = id,
+            Location    = "Warehouse",
+            Description = body.Note,
+            Status      = body.Status,
+            OccurredAt  = DateTime.UtcNow,
+            ReceivedAt  = DateTime.UtcNow,
+        });
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok(shipment);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Cancel shipment ───────────────────────────────────────────────────
+app.MapDelete("/api/admin/shipments/{id:guid}", async (
+    Guid id,
+    OrderDbContext db,
+    IShippingProvider shipping) =>
+{
+    var shipment = await db.Shipments.FindAsync(id);
+    if (shipment is null) return Results.NotFound();
+    if (shipment.ProviderShipmentId is not null)
+    {
+        try { await shipping.CancelAsync(shipment.ProviderShipmentId); }
+        catch (ShippingProviderException ex)
+        {
+            return Results.Problem($"Provider cancel failed: {ex.Message}", statusCode: 502);
+        }
+    }
+    shipment.Status    = ShipmentStatus.Cancelled;
+    shipment.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { message = "Shipment cancelled." });
+}).RequireAuthorization("Admin");
+
+// ── Admin: Book return shipment ──────────────────────────────────────────────
+app.MapPost("/api/admin/orders/{id:guid}/shipment/return", async (
+    Guid id,
+    CreateShipmentAdminRequest body,
+    OrderDbContext db,
+    IShippingProvider shipping) =>
+{
+    var order = await db.Orders.FindAsync(id);
+    if (order is null) return Results.NotFound();
+
+    var req = new CreateShipmentRequest(
+        OrderNumber:   order.OrderNumber + "-RET",
+        CustomerName:  body.CustomerName,
+        CustomerPhone: body.CustomerPhone,
+        CustomerEmail: body.CustomerEmail,
+        AddressLine1:  body.AddressLine1,
+        AddressLine2:  body.AddressLine2,
+        City:          body.City,
+        State:         body.State,
+        PostalCode:    body.PostalCode,
+        Country:       body.Country ?? "India",
+        WeightKg:      body.WeightKg,
+        LengthCm:      body.LengthCm,
+        WidthCm:       body.WidthCm,
+        HeightCm:      body.HeightCm,
+        DeclaredValue: body.DeclaredValue ?? order.TotalAmount,
+        PaymentMethod: "prepaid"
+    );
+
+    CreateShipmentResult result;
+    try { result = await shipping.CreateReturnShipmentAsync(req); }
+    catch (ShippingProviderException ex)
+    { return Results.Problem(ex.Message, statusCode: 502); }
+
+    var shipment = new Shipment
+    {
+        Id                 = Guid.NewGuid(),
+        OrderId            = id,
+        Provider           = shipping.ProviderKey,
+        ProviderShipmentId = result.ProviderShipmentId,
+        AwbCode            = result.AwbCode,
+        Type               = ShipmentType.Return,
+        Status             = ShipmentStatus.Booked,
+        CreatedAt          = DateTime.UtcNow,
+        UpdatedAt          = DateTime.UtcNow,
+    };
+    db.Shipments.Add(shipment);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/admin/orders/{id}/shipment/return", shipment);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Refresh label URL ─────────────────────────────────────────────────
+app.MapGet("/api/admin/shipments/{id:guid}/label", async (
+    Guid id,
+    OrderDbContext db,
+    IShippingProvider shipping) =>
+{
+    var shipment = await db.Shipments.FindAsync(id);
+    if (shipment is null) return Results.NotFound();
+    if (shipment.AwbCode is null) return Results.BadRequest(new { error = "AWB code not assigned yet." });
+
+    var url = await shipping.GetLabelUrlAsync(shipment.AwbCode);
+    if (url is not null)
+    {
+        shipment.LabelUrl  = url;
+        shipment.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+    }
+    return Results.Ok(new { labelUrl = url });
+}).RequireAuthorization("Admin");
+
+// ── Admin: Shipment stats ────────────────────────────────────────────────────
+app.MapGet("/api/admin/shipments/stats", async (OrderDbContext db) =>
+{
+    var counts = await db.Shipments
+        .GroupBy(s => s.Status)
+        .Select(g => new { Status = g.Key.ToString(), Count = g.Count() })
+        .ToListAsync();
+
+    var todayDelivered = await db.Shipments
+        .CountAsync(s => s.DeliveredAt.HasValue
+                      && s.DeliveredAt.Value.Date == DateTime.UtcNow.Date);
+
+    return Results.Ok(new { byStatus = counts, todayDelivered });
+}).RequireAuthorization("Admin");
+
+// ── Customer: Get tracking for an order ─────────────────────────────────────
+app.MapGet("/api/orders/{id:guid}/tracking", async (
+    Guid id,
+    OrderDbContext db,
+    HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var order = await db.Orders.FindAsync(id);
+    if (order is null || order.UserId != userId) return Results.NotFound();
+
+    var shipment = await db.Shipments
+        .Include(s => s.TrackingEvents.OrderByDescending(e => e.OccurredAt))
+        .Where(s => s.OrderId == id && s.Type == ShipmentType.Forward)
+        .OrderByDescending(s => s.CreatedAt)
+        .FirstOrDefaultAsync();
+
+    if (shipment is null) return Results.Ok(new { status = "NotShipped" });
+
+    return Results.Ok(new
+    {
+        shipment.Status,
+        shipment.AwbCode,
+        shipment.CourierName,
+        shipment.TrackingUrl,
+        shipment.ExpectedDeliveryDate,
+        shipment.PickedUpAt,
+        shipment.DeliveredAt,
+        TrackingEvents = shipment.TrackingEvents.Select(e => new
+        {
+            e.Location,
+            e.Description,
+            e.Status,
+            e.OccurredAt
+        })
+    });
+}).RequireAuthorization();
+
+// ── Webhook: Shiprocket delivery status ─────────────────────────────────────
+app.MapPost("/api/webhooks/shiprocket", async (
+    ShiprocketWebhookPayload payload,
+    OrderDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(payload.AwbCode)) return Results.Ok();
+
+    var shipment = await db.Shipments
+        .FirstOrDefaultAsync(s => s.AwbCode == payload.AwbCode);
+    if (shipment is null) return Results.Ok();
+
+    var status = MapShiprocketWebhookStatus(payload.CurrentStatus);
+    shipment.Status         = status;
+    shipment.ProviderStatus = payload.CurrentStatus;
+    shipment.UpdatedAt      = DateTime.UtcNow;
+
+    if (!string.IsNullOrWhiteSpace(payload.EtaDate) &&
+        DateTime.TryParse(payload.EtaDate, out var eta))
+        shipment.ExpectedDeliveryDate = eta;
+
+    if (status == ShipmentStatus.PickedUp && shipment.PickedUpAt is null)
+        shipment.PickedUpAt = DateTime.UtcNow;
+    if (status == ShipmentStatus.Delivered && shipment.DeliveredAt is null)
+        shipment.DeliveredAt = DateTime.UtcNow;
+    if (status == ShipmentStatus.DeliveryAttempted && shipment.AttemptedAt is null)
+        shipment.AttemptedAt = DateTime.UtcNow;
+    if (status == ShipmentStatus.RtoDelivered && shipment.ReturnedAt is null)
+        shipment.ReturnedAt = DateTime.UtcNow;
+
+    db.ShipmentTrackingEvents.Add(new ShipmentTrackingEvent
+    {
+        Id          = Guid.NewGuid(),
+        ShipmentId  = shipment.Id,
+        Location    = payload.City ?? "",
+        Description = payload.CurrentStatus ?? "",
+        Status      = status,
+        OccurredAt  = payload.StatusDate is not null
+            ? DateTime.TryParse(payload.StatusDate, out var d) ? d : DateTime.UtcNow
+            : DateTime.UtcNow,
+        ReceivedAt  = DateTime.UtcNow,
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
+
+static ShipmentStatus MapShiprocketWebhookStatus(string? s) => s switch
+{
+    "PICKUP COMPLETE" or "Pickup Complete"  => ShipmentStatus.PickedUp,
+    "DELIVERED"       or "Delivered"        => ShipmentStatus.Delivered,
+    "OUT FOR DELIVERY"                      => ShipmentStatus.OutForDelivery,
+    "UNDELIVERED"     or "Delivery Failed"  => ShipmentStatus.DeliveryAttempted,
+    "IN TRANSIT"      or "In Transit"       => ShipmentStatus.InTransit,
+    "CANCELED"        or "Canceled"         => ShipmentStatus.Cancelled,
+    "RTO DELIVERED"                         => ShipmentStatus.RtoDelivered,
+    "RTO"             or "RTO Initiated"    => ShipmentStatus.Rto,
+    "LOST"                                  => ShipmentStatus.Lost,
+    _                                       => ShipmentStatus.InTransit,
+};
+
+// ── MOD-23 request records ────────────────────────────────────────────────────
+record CreateShipmentAdminRequest(
+    string   CustomerName,
+    string   CustomerPhone,
+    string   CustomerEmail,
+    string   AddressLine1,
+    string?  AddressLine2,
+    string   City,
+    string   State,
+    string   PostalCode,
+    string?  Country,
+    decimal  WeightKg,
+    decimal  LengthCm,
+    decimal  WidthCm,
+    decimal  HeightCm,
+    decimal? DeclaredValue
+);
+
+record ManualShipmentStatusRequest(ShipmentStatus Status, string? Note);
+
+record ShiprocketWebhookPayload(
+    string? AwbCode,
+    string? CurrentStatus,
+    string? StatusDate,
+    string? City,
+    string? EtaDate
+);
 
 app.Run();
 

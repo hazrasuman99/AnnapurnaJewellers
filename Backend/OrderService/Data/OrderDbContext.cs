@@ -28,6 +28,10 @@ namespace OrderService.Data
         public DbSet<CustomOrderMessage> CustomOrderMessages => Set<CustomOrderMessage>();
         public DbSet<CustomOrderStatusHistory> CustomOrderStatusHistories => Set<CustomOrderStatusHistory>();
 
+        // MOD-23: Shipments
+        public DbSet<Shipment> Shipments => Set<Shipment>();
+        public DbSet<ShipmentTrackingEvent> ShipmentTrackingEvents => Set<ShipmentTrackingEvent>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyConfiguration(new OrderConfiguration());
@@ -83,6 +87,43 @@ namespace OrderService.Data
                 b.HasIndex(u => new { u.CouponId, u.UserId }).HasDatabaseName("IX_CouponUsages_CouponId_UserId");
                 b.Property(u => u.DiscountApplied).HasColumnType("numeric(18,2)");
                 b.Property(u => u.UsedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-23: Shipment ────────────────────────────────────────────
+            modelBuilder.Entity<Shipment>(b =>
+            {
+                b.ToTable("Shipments");
+                b.HasKey(s => s.Id);
+                b.HasOne(s => s.Order)
+                 .WithMany()
+                 .HasForeignKey(s => s.OrderId)
+                 .OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(s => s.OrderId).HasDatabaseName("IX_Shipments_OrderId");
+                b.HasIndex(s => s.AwbCode).HasDatabaseName("IX_Shipments_AwbCode");
+                b.HasIndex(s => s.ProviderShipmentId).HasDatabaseName("IX_Shipments_ProviderShipmentId");
+                b.Property(s => s.Provider).IsRequired().HasMaxLength(50);
+                b.Property(s => s.Status).HasConversion<int>().HasDefaultValue(ShipmentStatus.Pending);
+                b.Property(s => s.Type).HasConversion<int>().HasDefaultValue(ShipmentType.Forward);
+                b.Property(s => s.FreightAmount).HasColumnType("numeric(10,2)");
+                b.Property(s => s.ChargedWeight).HasColumnType("numeric(10,3)");
+                b.Property(s => s.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+                b.Property(s => s.UpdatedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-23: ShipmentTrackingEvent ───────────────────────────────
+            modelBuilder.Entity<ShipmentTrackingEvent>(b =>
+            {
+                b.ToTable("ShipmentTrackingEvents");
+                b.HasKey(e => e.Id);
+                b.HasOne(e => e.Shipment)
+                 .WithMany(s => s.TrackingEvents)
+                 .HasForeignKey(e => e.ShipmentId)
+                 .OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(e => e.ShipmentId).HasDatabaseName("IX_ShipmentTrackingEvents_ShipmentId");
+                b.HasIndex(e => new { e.ShipmentId, e.OccurredAt })
+                 .HasDatabaseName("IX_ShipmentTrackingEvents_ShipmentId_OccurredAt");
+                b.Property(e => e.Status).HasConversion<int>();
+                b.Property(e => e.ReceivedAt).HasDefaultValueSql("timezone('utc', now())");
             });
 
             // ── MOD-21: CustomOrderRequest ──────────────────────────────────
