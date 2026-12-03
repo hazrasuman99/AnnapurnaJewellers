@@ -90,7 +90,7 @@ export default function ProductGallery({ products }: ProductGalleryProps) {
   }
 
   const heroProducts = products.slice(0, 3);
-  const restProducts = products.slice(4);
+  const restProducts = products.slice(3); // was slice(4) — index 3 was silently dropped
 
   return (
     <section className="max-w-7xl mx-auto px-4 py-20 space-y-28">

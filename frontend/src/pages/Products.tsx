@@ -1,18 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getProducts } from "../services/productApi";
+import { getProducts, type ProductListItem } from "../services/productApi";
 
 import CollectionIntro from "../products/components/CollectionIntro";
 import ExploreBar from "../products/components/ExploreBar";
 import ProductGallery from "../products/components/ProductGallery";
 import TrustFooter from "../products/components/TrustFooter";
 
-type Product = {
-  productId: string;
-  name: string;
-  category: string;
-  primaryImageUrl: string;
-  startingPrice: number;
-};
+type Product = ProductListItem;
 
 const BATCH_SIZE = 8;
 

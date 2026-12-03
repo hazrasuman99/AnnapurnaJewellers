@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { getProductDetails } from "../services/productApi";
+import {
+  getProductDetails,
+  type ProductDetails,
+  type ProductVariant,
+} from "../services/productApi";
 import { useCart } from "../cart/contexts/CartContext";
 
 import ProductHero from "../products/components/ProductHero";
@@ -19,8 +23,8 @@ export default function ProductDetails() {
   const { productId } = useParams<{ productId: string }>();
   const { addItem } = useCart();
 
-  const [product, setProduct] = useState<any>(null);
-  const [selectedVariant, setSelectedVariant] = useState<any>(null);
+  const [product, setProduct] = useState<ProductDetails | null>(null);
+  const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
 
   const [showStore, setShowStore] = useState(false);
   const [showContact, setShowContact] = useState(false);
@@ -45,20 +49,17 @@ export default function ProductDetails() {
   // ===============================
   // CTA RESOLUTION (BUSINESS DRIVEN)
   // ===============================
-  // PurchaseIntent:
-  // 0 = Direct
-  // 1 = ConfirmBeforeOrder
-
-  const ctaLabel =
-    selectedVariant.purchaseIntent === 1 ? "Confirm Design" : "Proceed";
+  // PurchaseIntent: 0 = Direct, 1 = ConfirmBeforeOrder
+  const isConfirmBeforeOrder = selectedVariant.purchaseIntent === 1;
+  const ctaLabel = isConfirmBeforeOrder ? "Confirm Design" : "Add to Cart";
 
   const handlePrimaryAction = () => {
     addItem({
-      id: selectedVariant.variantId,
-      name: product.name,
+      id: selectedVariant.variantId,          // dedup key = variant, not product
+      name: `${product.name} (${selectedVariant.metalName} · ${selectedVariant.purityName})`,
       price: selectedVariant.finalPrice,
       quantity: 1,
-      imageUrl: product.images[0],
+      imageUrl: product.images[0] ?? "",
       meta: {
         metal: selectedVariant.metalName,
         purity: selectedVariant.purityName,
