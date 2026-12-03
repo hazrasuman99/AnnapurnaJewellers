@@ -35,8 +35,16 @@ namespace ProductService.Models
         /// </summary>
         public NpgsqlTsVector? SearchVector { get; set; }
 
+        // ── MOD-16: Rating aggregates (denormalised for fast reads) ──────────
+        /// <summary>Average of all Approved review ratings (1–5). Null = no reviews yet.</summary>
+        public decimal? RatingAverage { get; set; }
+
+        /// <summary>Total Approved reviews.</summary>
+        public int RatingCount { get; set; } = 0;
+
         public ICollection<ProductVariant> Variants { get; set; } = new List<ProductVariant>();
         public ICollection<ProductImage> Images { get; set; } = new List<ProductImage>();
+        public ICollection<Review> Reviews { get; set; } = new List<Review>();
     }
 
 }

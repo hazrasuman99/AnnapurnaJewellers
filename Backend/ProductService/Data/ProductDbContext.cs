@@ -22,6 +22,10 @@ namespace ProductService.Data
         public DbSet<VariantGemstone> VariantGemstones => Set<VariantGemstone>();
         public DbSet<StockMovementLog> StockMovementLogs => Set<StockMovementLog>();
 
+        // MOD-16: Reviews
+        public DbSet<Review> Reviews => Set<Review>();
+        public DbSet<ReviewHelpfulVote> ReviewHelpfulVotes => Set<ReviewHelpfulVote>();
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -67,6 +71,42 @@ namespace ProductService.Data
                 e.Property(v => v.LowStockThreshold).HasDefaultValue(2);
                 e.Property(v => v.IsMadeToOrder).HasDefaultValue(false);
                 e.Ignore(v => v.AvailableQuantity); // computed, not persisted
+            });
+
+            // MOD-16: Review
+            modelBuilder.Entity<Review>(e =>
+            {
+                e.HasKey(r => r.Id);
+                // One published review per user per product
+                e.HasIndex(r => new { r.ProductId, r.UserId })
+                    .IsUnique()
+                    .HasDatabaseName("IX_Reviews_ProductId_UserId");
+                e.HasIndex(r => r.Status);
+                e.HasOne(r => r.Product)
+                    .WithMany(p => p.Reviews)
+                    .HasForeignKey(r => r.ProductId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.Property(r => r.Rating).HasDefaultValue(5);
+                e.Property(r => r.HelpfulVotes).HasDefaultValue(0);
+            });
+
+            // Rating aggregate precision on Product
+            modelBuilder.Entity<Product>()
+                .Property(p => p.RatingAverage)
+                .HasPrecision(3, 2);
+
+            // MOD-16: ReviewHelpfulVote
+            modelBuilder.Entity<ReviewHelpfulVote>(e =>
+            {
+                e.HasKey(v => v.Id);
+                // One vote per user per review
+                e.HasIndex(v => new { v.ReviewId, v.UserId })
+                    .IsUnique()
+                    .HasDatabaseName("IX_ReviewHelpfulVotes_ReviewId_UserId");
+                e.HasOne(v => v.Review)
+                    .WithMany(r => r.HelpfulVoteRecords)
+                    .HasForeignKey(v => v.ReviewId)
+                    .OnDelete(DeleteBehavior.Cascade);
             });
 
             base.OnModelCreating(modelBuilder);

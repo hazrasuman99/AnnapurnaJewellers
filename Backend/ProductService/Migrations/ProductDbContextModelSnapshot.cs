@@ -165,6 +165,14 @@ namespace ProductService.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .HasColumnType("tsvector");
 
+                    b.Property<decimal?>("RatingAverage")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)");
+
+                    b.Property<int>("RatingCount")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CategoryId");
@@ -539,12 +547,139 @@ namespace ProductService.Migrations
                     b.Navigation("Purities");
                 });
 
+            // ── MOD-16 ──────────────────────────────────────────────────────
+
+            modelBuilder.Entity("ProductService.Models.Review", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReviewerName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Rating")
+                        .HasDefaultValue(5)
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Title")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Body")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsVerifiedPurchase")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Status")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ModerationNote")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ModeratedBy")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ModeratedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("HelpfulVotes")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MediaUrlsJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Reviews_ProductId_UserId");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("IX_Reviews_Status");
+
+                    b.ToTable("Reviews");
+                });
+
+            modelBuilder.Entity("ProductService.Models.ReviewHelpfulVote", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("VotedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReviewHelpfulVotes_ReviewId_UserId");
+
+                    b.ToTable("ReviewHelpfulVotes");
+                });
+
+            modelBuilder.Entity("ProductService.Models.Review", b =>
+                {
+                    b.HasOne("ProductService.Models.Product", "Product")
+                        .WithMany("Reviews")
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("ProductService.Models.ReviewHelpfulVote", b =>
+                {
+                    b.HasOne("ProductService.Models.Review", "Review")
+                        .WithMany("HelpfulVoteRecords")
+                        .HasForeignKey("ReviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Review");
+                });
+
             modelBuilder.Entity("ProductService.Models.Product", b =>
                 {
                     b.Navigation("Images");
 
                     b.Navigation("Variants");
+
+                    b.Navigation("Reviews");
                 });
+
+            modelBuilder.Entity("ProductService.Models.Review", b =>
+                {
+                    b.Navigation("HelpfulVoteRecords");
+                });
+
 #pragma warning restore 612, 618
         }
     }

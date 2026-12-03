@@ -12,6 +12,7 @@ using ProductService.Pricing;
 using ProductService.Service;
 using System;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 
@@ -1830,6 +1831,209 @@ app.MapPost("/api/internal/variants/{id:guid}/stock/confirm", async (
     return Results.Ok(new { confirmed = true, variant.StockQuantity, variant.AvailableQuantity });
 });
 
+/* ════════════════════════════════════════════════════════════════════════════
+   MOD-16 — Product Reviews & Ratings
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// Local helper: recalculate and persist rating aggregates on a product
+static async Task RefreshProductRating(ProductDbContext db, Guid productId)
+{
+    var stats = await db.Reviews
+        .Where(r => r.ProductId == productId && r.Status == ReviewStatus.Approved)
+        .GroupBy(r => r.ProductId)
+        .Select(g => new { Count = g.Count(), Avg = (decimal?)g.Average(r => r.Rating) })
+        .FirstOrDefaultAsync();
+
+    var product = await db.Products.FindAsync(productId);
+    if (product == null) return;
+    product.RatingCount   = stats?.Count ?? 0;
+    product.RatingAverage = stats?.Avg.HasValue == true
+        ? Math.Round(stats.Avg.Value, 2) : null;
+}
+
+// ── GET /api/products/{id}/reviews  —  paginated approved reviews ─────────
+app.MapGet("/api/products/{id:guid}/reviews", async (
+    ProductDbContext db, Guid id,
+    int page = 1, int pageSize = 10,
+    int? rating = null) =>
+{
+    var query = db.Reviews
+        .Where(r => r.ProductId == id && r.Status == ReviewStatus.Approved);
+
+    if (rating.HasValue)
+        query = query.Where(r => r.Rating == rating.Value);
+
+    var total = await query.CountAsync();
+    var items = await query
+        .OrderByDescending(r => r.HelpfulVotes)
+        .ThenByDescending(r => r.CreatedAt)
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(r => new
+        {
+            r.Id, r.ReviewerName, r.Rating, r.Title, r.Body,
+            r.IsVerifiedPurchase, r.HelpfulVotes,
+            r.MediaUrlsJson, r.CreatedAt,
+        })
+        .ToListAsync();
+
+    // Rating distribution
+    var dist = await db.Reviews
+        .Where(r => r.ProductId == id && r.Status == ReviewStatus.Approved)
+        .GroupBy(r => r.Rating)
+        .Select(g => new { Star = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    return Results.Ok(new
+    {
+        TotalCount = total, Page = page, PageSize = pageSize,
+        TotalPages = (int)Math.Ceiling(total / (double)pageSize),
+        Distribution = dist,
+        Items = items,
+    });
+});
+
+// ── POST /api/products/{id}/reviews  —  submit a review ──────────────────
+app.MapPost("/api/products/{id:guid}/reviews", async (
+    ProductDbContext db, HttpContext ctx, Guid id, CreateReviewRequest req) =>
+{
+    if (req.Rating < 1 || req.Rating > 5)
+        return Results.BadRequest(new { error = "Rating must be 1–5." });
+
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    // Enforce one review per user per product
+    var existing = await db.Reviews
+        .FirstOrDefaultAsync(r => r.ProductId == id && r.UserId == userId);
+    if (existing != null)
+        return Results.Conflict(new { error = "You have already reviewed this product." });
+
+    var product = await db.Products.FindAsync(id);
+    if (product == null) return Results.NotFound();
+
+    var review = new Review
+    {
+        ProductId          = id,
+        UserId             = userId,
+        ReviewerName       = req.ReviewerName,
+        Rating             = req.Rating,
+        Title              = req.Title,
+        Body               = req.Body,
+        OrderId            = req.OrderId,
+        IsVerifiedPurchase = req.OrderId.HasValue,
+        Status             = ReviewStatus.Pending,
+        MediaUrlsJson      = req.MediaUrlsJson,
+        CreatedAt          = DateTime.UtcNow,
+        UpdatedAt          = DateTime.UtcNow,
+    };
+    db.Reviews.Add(review);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/products/{id}/reviews/{review.Id}",
+        new { review.Id, Status = review.Status.ToString() });
+})
+.RequireAuthorization();
+
+// ── PATCH /api/products/{productId}/reviews/{reviewId}/helpful  ───────────
+app.MapPost("/api/products/{productId:guid}/reviews/{reviewId:guid}/helpful", async (
+    ProductDbContext db, HttpContext ctx, Guid productId, Guid reviewId) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var alreadyVoted = await db.ReviewHelpfulVotes
+        .AnyAsync(v => v.ReviewId == reviewId && v.UserId == userId);
+    if (alreadyVoted)
+        return Results.Conflict(new { error = "Already voted." });
+
+    var review = await db.Reviews
+        .FirstOrDefaultAsync(r => r.Id == reviewId && r.ProductId == productId
+                                                    && r.Status == ReviewStatus.Approved);
+    if (review == null) return Results.NotFound();
+
+    db.ReviewHelpfulVotes.Add(new ReviewHelpfulVote
+    {
+        ReviewId = reviewId, UserId = userId, VotedAt = DateTime.UtcNow,
+    });
+    review.HelpfulVotes++;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { review.HelpfulVotes });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/reviews  —  pending queue ─────────────────────────────
+app.MapGet("/api/admin/reviews", async (
+    ProductDbContext db,
+    ReviewStatus status = ReviewStatus.Pending,
+    int page = 1, int pageSize = 25) =>
+{
+    var query = db.Reviews.Where(r => r.Status == status)
+        .OrderBy(r => r.CreatedAt);
+    var total = await query.CountAsync();
+    var items = await query
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(r => new
+        {
+            r.Id, r.ProductId, r.UserId, r.ReviewerName,
+            r.Rating, r.Title, r.Body,
+            r.IsVerifiedPurchase, r.OrderId,
+            Status = r.Status.ToString(),
+            r.MediaUrlsJson, r.CreatedAt,
+        })
+        .ToListAsync();
+    return Results.Ok(new { TotalCount = total, Page = page, PageSize = pageSize, Items = items });
+})
+.RequireAuthorization();
+
+// ── PATCH /api/admin/reviews/{id}/moderate  ───────────────────────────────
+app.MapPatch("/api/admin/reviews/{id:guid}/moderate", async (
+    ProductDbContext db, HttpContext ctx, Guid id, ModerateReviewRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+    var review = await db.Reviews.FindAsync(id);
+    if (review == null) return Results.NotFound();
+
+    var prev = review.Status;
+    review.Status         = req.Status;
+    review.ModerationNote = req.Note;
+    review.ModeratedBy    = adminId;
+    review.ModeratedAt    = DateTime.UtcNow;
+    review.UpdatedAt      = DateTime.UtcNow;
+
+    await db.SaveChangesAsync();
+
+    // Refresh aggregates if approval state changed
+    if (prev != req.Status &&
+        (req.Status == ReviewStatus.Approved || prev == ReviewStatus.Approved))
+    {
+        await RefreshProductRating(db, review.ProductId);
+        await db.SaveChangesAsync();
+    }
+
+    return Results.Ok(new { Status = review.Status.ToString() });
+})
+.RequireAuthorization();
+
+// ── DELETE /api/products/{productId}/reviews/{reviewId}  —  user delete ──
+app.MapDelete("/api/products/{productId:guid}/reviews/{reviewId:guid}", async (
+    ProductDbContext db, HttpContext ctx, Guid productId, Guid reviewId) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var review = await db.Reviews
+        .FirstOrDefaultAsync(r => r.Id == reviewId && r.UserId == userId && r.ProductId == productId);
+    if (review == null) return Results.NotFound();
+
+    var wasApproved = review.Status == ReviewStatus.Approved;
+    review.Status    = ReviewStatus.Deleted;
+    review.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+
+    if (wasApproved)
+    {
+        await RefreshProductRating(db, productId);
+        await db.SaveChangesAsync();
+    }
+    return Results.Ok();
+})
+.RequireAuthorization();
+
 app.Run();
 
 // -------------------- LOCAL RECORDS --------------------
@@ -1889,4 +2093,15 @@ record UpdateProductStatusRequest(
 record SetStockRequest(int StockQuantity, int? LowStockThreshold = null, bool? IsMadeToOrder = null, string? Note = null);
 record AdjustStockRequest(int Delta, string? Note = null);
 record InternalStockRequest(int Quantity, Guid? OrderId = null);
+
+// MOD-16 request records
+record CreateReviewRequest(
+    string ReviewerName,
+    int Rating,
+    string? Title,
+    string? Body,
+    Guid? OrderId,
+    string? MediaUrlsJson);
+
+record ModerateReviewRequest(ReviewStatus Status, string? Note);
 
