@@ -149,12 +149,17 @@ app.MapGet("/api/products", async (
         query = query.Where(p => p.CategoryId == categoryId);
     }
 
+    // MOD-19: public shop only sees shop-visible statuses
+    var visibleStatusInts = ProductStatusService.ShopVisibleStatuses
+        .Select(s => (int)s).ToList();
+    query = query.Where(p => visibleStatusInts.Contains((int)p.Status));
+
     var products = await query
-        .Select(p => new ProductListItemDto
+        .Select(p => new
         {
-            ProductId = p.Id,
-            Name = p.Name,
-            Category = p.Category.Name,
+            p.Id,
+            p.Name,
+            CategoryName = p.Category.Name,
             PrimaryImageUrl = p.Images
                 .Where(i => i.IsPrimary)
                 .Select(i => i.ImageUrl)
@@ -162,11 +167,21 @@ app.MapGet("/api/products", async (
             StartingPrice = p.Variants
                 .OrderBy(v => v.FinalPrice)
                 .Select(v => v.FinalPrice)
-                .First()
+                .First(),
+            p.Status
         })
         .ToListAsync();
 
-    return Results.Ok(products);
+    return Results.Ok(products.Select(p => new ProductListItemDto
+    {
+        ProductId       = p.Id,
+        Name            = p.Name,
+        Category        = p.CategoryName,
+        PrimaryImageUrl = p.PrimaryImageUrl,
+        StartingPrice   = p.StartingPrice,
+        Status          = ProductStatusService.ToApiString(p.Status),
+        StatusBadge     = ProductStatusService.GetBadge(p.Status) ?? ""
+    }));
 });
 
 
@@ -187,25 +202,35 @@ app.MapGet("/api/products/{productId:guid}", async (
     if (product == null)
         return Results.NotFound();
 
+    // MOD-19: hide DRAFT and DISCONTINUED from public
+    if (!ProductStatusService.IsShopVisible(product.Status))
+        return Results.NotFound();
+
     var dto = new ProductDetailsDto
     {
-        ProductId = product.Id,
-        Name = product.Name,
+        ProductId   = product.Id,
+        Name        = product.Name,
         Description = product.Description,
-        Category = product.Category.Name,
-        Images = product.Images
+        Category    = product.Category.Name,
+        Images      = product.Images
             .OrderByDescending(i => i.IsPrimary)
             .Select(i => i.ImageUrl)
             .ToList(),
         Variants = product.Variants.Select(v => new ProductVariantDto
         {
-            VariantId = v.Id,
-            MetalName = v.MetalPurity.Metal.Name,
-            PurityName = v.MetalPurity.Name,
-            WeightInGrams = v.WeightInGrams,
+            VariantId      = v.Id,
+            MetalName      = v.MetalPurity.Metal.Name,
+            PurityName     = v.MetalPurity.Name,
+            WeightInGrams  = v.WeightInGrams,
             PurchaseIntent = v.PurchaseIntent,
-            FinalPrice = v.FinalPrice
-        }).ToList()
+            FinalPrice     = v.FinalPrice
+        }).ToList(),
+
+        // MOD-19 status fields
+        Status      = ProductStatusService.ToApiString(product.Status),
+        StatusBadge = ProductStatusService.GetBadge(product.Status) ?? "",
+        CanAddToCart  = ProductStatusService.CanAddToCart(product.Status),
+        ShowNotifyMe  = ProductStatusService.ShowNotifyMe(product.Status)
     };
 
     return Results.Ok(dto);
@@ -912,6 +937,11 @@ app.MapGet("/api/catalogue", async (
         .Include(p => p.Category)
         .AsQueryable();
 
+    // MOD-19: public catalogue only shows shop-visible statuses
+    var catalogueVisibleInts = ProductStatusService.ShopVisibleStatuses
+        .Select(s => (int)s).ToList();
+    query = query.Where(p => catalogueVisibleInts.Contains((int)p.Status));
+
     if (!string.IsNullOrWhiteSpace(search))
         query = query.Where(p => p.Name.ToLower().Contains(search.ToLower())
                               || p.Description.ToLower().Contains(search.ToLower()));
@@ -950,24 +980,36 @@ app.MapGet("/api/catalogue", async (
 
     var total = await query.CountAsync();
 
-    var products = await query
+    var rawProducts = await query
         .Skip((page - 1) * pageSize)
         .Take(pageSize)
-        .Select(p => new ProductListItemDto
+        .Select(p => new
         {
-            ProductId      = p.Id,
-            Name           = p.Name,
-            Category       = p.Category.Name,
+            p.Id,
+            p.Name,
+            CategoryName    = p.Category.Name,
             PrimaryImageUrl = p.Images
                 .Where(i => i.IsPrimary)
                 .Select(i => i.ImageUrl)
                 .FirstOrDefault() ?? "",
-            StartingPrice  = p.Variants
+            StartingPrice = p.Variants
                 .OrderBy(v => v.FinalPrice)
                 .Select(v => v.FinalPrice)
-                .First()
+                .First(),
+            p.Status
         })
         .ToListAsync();
+
+    var items = rawProducts.Select(p => new ProductListItemDto
+    {
+        ProductId       = p.Id,
+        Name            = p.Name,
+        Category        = p.CategoryName,
+        PrimaryImageUrl = p.PrimaryImageUrl,
+        StartingPrice   = p.StartingPrice,
+        Status          = ProductStatusService.ToApiString(p.Status),
+        StatusBadge     = ProductStatusService.GetBadge(p.Status) ?? ""
+    });
 
     return Results.Ok(new
     {
@@ -975,7 +1017,7 @@ app.MapGet("/api/catalogue", async (
         page,
         pageSize,
         totalPages = (int)Math.Ceiling((double)total / pageSize),
-        items = products
+        items
     });
 });
 
@@ -1200,6 +1242,163 @@ app.MapDelete("/api/admin/products/{productId:guid}", async (
 })
 .RequireAuthorization(p => p.RequireRole("Admin"));
 
+// ══════════════════════════════════════════════════════════════════════════════
+// MOD-19: Product Lifecycle Status Management
+// ══════════════════════════════════════════════════════════════════════════════
+
+// PATCH /api/admin/products/{id}/status — transition a product's status
+app.MapPatch("/api/admin/products/{productId:guid}/status", async (
+    Guid productId,
+    UpdateProductStatusRequest req,
+    ProductDbContext db
+) =>
+{
+    var product = await db.Products.FindAsync(productId);
+    if (product == null)
+        return Results.NotFound();
+
+    var newStatus = ProductStatusService.FromApiString(req.Status);
+    if (newStatus == null)
+        return Results.BadRequest(
+            $"Invalid status '{req.Status}'. Valid values: " +
+            "DRAFT, AVAILABLE, MADE_TO_ORDER, LOW_STOCK, OUT_OF_STOCK, COMING_SOON, DISCONTINUED");
+
+    var previousStatus = product.Status;
+    product.Status    = newStatus.Value;
+    product.PublishAt = req.PublishAt;
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        productId,
+        previousStatus = ProductStatusService.ToApiString(previousStatus),
+        newStatus      = ProductStatusService.ToApiString(newStatus.Value),
+        isShopVisible  = ProductStatusService.IsShopVisible(newStatus.Value),
+        canAddToCart   = ProductStatusService.CanAddToCart(newStatus.Value),
+        badge          = ProductStatusService.GetBadge(newStatus.Value)
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// GET /api/admin/products/{id}/status — get current status info
+app.MapGet("/api/admin/products/{productId:guid}/status", async (
+    Guid productId,
+    ProductDbContext db
+) =>
+{
+    var product = await db.Products
+        .Select(p => new { p.Id, p.Name, p.Status, p.PublishAt })
+        .FirstOrDefaultAsync(p => p.Id == productId);
+
+    if (product == null)
+        return Results.NotFound();
+
+    return Results.Ok(new
+    {
+        productId    = product.Id,
+        productName  = product.Name,
+        status       = ProductStatusService.ToApiString(product.Status),
+        badge        = ProductStatusService.GetBadge(product.Status),
+        isShopVisible = ProductStatusService.IsShopVisible(product.Status),
+        canAddToCart  = ProductStatusService.CanAddToCart(product.Status),
+        showNotifyMe  = ProductStatusService.ShowNotifyMe(product.Status),
+        publishAt     = product.PublishAt
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// GET /api/admin/products — admin view of ALL products (all statuses)
+app.MapGet("/api/admin/products", async (
+    string? status,
+    string? search,
+    Guid? categoryId,
+    int page = 1,
+    int pageSize = 50,
+    ProductDbContext db
+) =>
+{
+    pageSize = Math.Clamp(pageSize, 1, 200);
+    page     = Math.Max(1, page);
+
+    var query = db.Products
+        .Include(p => p.Category)
+        .Include(p => p.Images)
+        .Include(p => p.Variants)
+        .AsQueryable();
+
+    // Filter by status if provided
+    if (!string.IsNullOrWhiteSpace(status))
+    {
+        var filterStatus = ProductStatusService.FromApiString(status);
+        if (filterStatus != null)
+            query = query.Where(p => p.Status == filterStatus.Value);
+    }
+
+    if (!string.IsNullOrWhiteSpace(search))
+        query = query.Where(p => p.Name.ToLower().Contains(search.ToLower()));
+
+    if (categoryId.HasValue)
+        query = query.Where(p => p.CategoryId == categoryId);
+
+    var total = await query.CountAsync();
+
+    var raw = await query
+        .OrderByDescending(p => p.Id)
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(p => new
+        {
+            p.Id,
+            p.Name,
+            CategoryName    = p.Category.Name,
+            p.Status,
+            p.PublishAt,
+            PrimaryImageUrl = p.Images
+                .Where(i => i.IsPrimary)
+                .Select(i => i.ImageUrl)
+                .FirstOrDefault() ?? "",
+            VariantCount  = p.Variants.Count,
+            StartingPrice = p.Variants.Count > 0
+                ? p.Variants.Min(v => v.FinalPrice)
+                : (decimal?)null
+        })
+        .ToListAsync();
+
+    var items = raw.Select(p => new
+    {
+        productId       = p.Id,
+        name            = p.Name,
+        category        = p.CategoryName,
+        primaryImageUrl = p.PrimaryImageUrl,
+        status          = ProductStatusService.ToApiString(p.Status),
+        badge           = ProductStatusService.GetBadge(p.Status),
+        isShopVisible   = ProductStatusService.IsShopVisible(p.Status),
+        publishAt       = p.PublishAt,
+        variantCount    = p.VariantCount,
+        startingPrice   = p.StartingPrice
+    });
+
+    return Results.Ok(new { total, page, pageSize, items });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Status summary counts for the admin dashboard ───────────────────────────
+app.MapGet("/api/admin/products/status-summary", async (ProductDbContext db) =>
+{
+    var counts = await db.Products
+        .GroupBy(p => p.Status)
+        .Select(g => new { Status = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    return Results.Ok(counts.Select(c => new
+    {
+        status = ProductStatusService.ToApiString(c.Status),
+        count  = c.Count
+    }));
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
 // -------------------- SEED (DEV ONLY) --------------------
 if (app.Environment.IsDevelopment())
 {
@@ -1254,6 +1453,11 @@ record UpsertDiamondRateRequest(
     string Color,
     string Clarity,
     decimal RatePerCarat
+);
+
+record UpdateProductStatusRequest(
+    string Status,
+    DateTime? PublishAt = null
 );
 
 

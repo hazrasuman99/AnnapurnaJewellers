@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿using ProductService.Data.Enums;
 
 namespace ProductService.Models
 {
@@ -11,9 +11,22 @@ namespace ProductService.Models
         public Guid CategoryId { get; set; }
         public Category Category { get; set; }
 
-        // ✅ TAX CLASSIFICATION (SOURCE OF TRUTH)
+        // ── TAX CLASSIFICATION (SOURCE OF TRUTH) ─────────────────────────
         public string? HsnCode { get; set; }   // e.g. "7113"
         public string? SacCode { get; set; }   // e.g. "9988"
+
+        // ── PRD MOD-19: Product Lifecycle Status ──────────────────────────
+        /// <summary>
+        /// Controls shop visibility and CTA behaviour.
+        /// New products start as Draft; must be explicitly set to Available.
+        /// </summary>
+        public ProductStatus Status { get; set; } = ProductStatus.Draft;
+
+        /// <summary>
+        /// Optional date to auto-publish (transition Draft → Available).
+        /// Used for COMING_SOON products with a known launch date.
+        /// </summary>
+        public DateTime? PublishAt { get; set; }
 
         public ICollection<ProductVariant> Variants { get; set; } = new List<ProductVariant>();
         public ICollection<ProductImage> Images { get; set; } = new List<ProductImage>();

@@ -154,9 +154,18 @@ namespace ProductService.Migrations
                     b.Property<string>("SacCode")
                         .HasColumnType("text");
 
+                    b.Property<int>("Status")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PublishAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CategoryId");
+
+                    b.HasIndex("Status");
 
                     b.ToTable("Products");
                 });
