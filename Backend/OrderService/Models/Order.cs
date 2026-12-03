@@ -43,4 +43,5 @@ public class Order
 
     // Navigation
     public ICollection<OrderItem> Items { get; set; } = new List<OrderItem>();
+    public ICollection<OrderAdminNote> AdminNotes { get; set; } = new List<OrderAdminNote>();
 }

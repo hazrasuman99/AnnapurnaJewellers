@@ -140,6 +140,7 @@ app.MapGet("/api/admin/orders/{orderId:guid}", async (
 {
     var order = await db.Orders
         .Include(o => o.Items)
+        .Include(o => o.AdminNotes.OrderByDescending(n => n.CreatedAt))
         .FirstOrDefaultAsync(o => o.Id == orderId);
 
     if (order == null)
@@ -147,18 +148,78 @@ app.MapGet("/api/admin/orders/{orderId:guid}", async (
 
     return Results.Ok(new
     {
-        orderId = order.Id,
-        orderNumber = order.OrderNumber,
-        status = order.Status.ToString(),
-        totalAmount = order.TotalAmount,
-        createdAt = order.CreatedAt,
+        orderId        = order.Id,
+        orderNumber    = order.OrderNumber,
+        userId         = order.UserId,
+        status         = order.Status.ToString(),
+        subTotal       = order.SubTotal,
+        taxAmount      = order.TaxAmount,
+        discountAmount = order.DiscountAmount,
+        totalAmount    = order.TotalAmount,
+        createdAt      = order.CreatedAt,
+        paymentExpiresAt = order.PaymentExpiresAt,
+        isExchangeOrder = order.IsExchangeOrder,
+        adminNotes     = order.AdminNotes.Select(n => new
+        {
+            noteId    = n.Id,
+            note      = n.Note,
+            createdBy = n.CreatedBy,
+            createdAt = n.CreatedAt
+        }),
         items = order.Items.Select(i => new
         {
+            productId   = i.ProductId,
             productName = i.ProductName,
-            quantity = i.Quantity,
-            itemTotal = i.ItemTotal
+            jewelleryType = i.JewelleryType,
+            metalType   = i.MetalType,
+            metalWeight = i.MetalWeight,
+            metalRate   = i.MetalRate,
+            makingCharge = i.MakingCharge,
+            hsnCode     = i.HsnCode,
+            quantity    = i.Quantity,
+            itemTotal   = i.ItemTotal
         }),
-        shippingAddress = order.ShippingAddress
+        shippingAddress = order.ShippingAddress,
+        billingAddress  = order.BillingAddress
+    });
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+/* ----------------------------------------------------------
+   POST: Admin Notes
+---------------------------------------------------------- */
+app.MapPost("/api/admin/orders/{orderId:guid}/notes", async (
+    Guid orderId,
+    AddAdminNoteRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    var note = new OrderAdminNote
+    {
+        Id        = Guid.NewGuid(),
+        OrderId   = orderId,
+        Note      = req.Note.Trim(),
+        CreatedBy = user.FindFirstValue(ClaimTypes.Email) ?? "admin",
+        CreatedAt = DateTime.UtcNow
+    };
+
+    db.OrderAdminNotes.Add(note);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        noteId    = note.Id,
+        note      = note.Note,
+        createdBy = note.CreatedBy,
+        createdAt = note.CreatedAt
     });
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
