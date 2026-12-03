@@ -45,6 +45,15 @@ namespace ProductService.Models
 
         /// <summary>Available = StockQuantity - ReservedQuantity (computed).</summary>
         public int AvailableQuantity => IsMadeToOrder ? int.MaxValue : StockQuantity - ReservedQuantity;
+
+        // ── MOD-20: Hallmarking ────────────────────────────────────────────────
+        /// <summary>True if at least one Verified hallmark certificate exists.</summary>
+        public bool IsHallmarked { get; set; } = false;
+
+        public ICollection<HallmarkCertificate> HallmarkCertificates { get; set; }
+            = new List<HallmarkCertificate>();
+
+        public string? Sku { get; set; }
     }
 
 }

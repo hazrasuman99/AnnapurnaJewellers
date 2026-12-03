@@ -253,6 +253,14 @@ namespace ProductService.Migrations
                     b.Property<decimal>("WeightInGrams")
                         .HasColumnType("numeric");
 
+                    b.Property<string>("Sku")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("IsHallmarked")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MetalPurityId");
@@ -680,6 +688,11 @@ namespace ProductService.Migrations
                     b.Navigation("HelpfulVoteRecords");
                 });
 
+            modelBuilder.Entity("ProductService.Models.ProductVariant", b =>
+                {
+                    b.Navigation("HallmarkCertificates");
+                });
+
             // ── MOD-17 ──────────────────────────────────────────────────────
 
             modelBuilder.Entity("ProductService.Models.WishlistItem", b =>
@@ -713,6 +726,97 @@ namespace ProductService.Migrations
                         .HasDatabaseName("IX_WishlistItems_UserId_ProductId_VariantId");
 
                     b.ToTable("WishlistItems");
+                });
+
+            // ── MOD-20 ──────────────────────────────────────────────────────
+
+            modelBuilder.Entity("ProductService.Models.HallmarkCertificate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("VariantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Huid")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("Purity")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Karat")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("AhcName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("AhcRegistrationNumber")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("HallmarkedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("GrossWeightGrams")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("numeric(10,4)");
+
+                    b.Property<string>("CertificateUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CertificateNumber")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<string>("VerificationNote")
+                        .HasColumnType("text");
+
+                    b.Property<string>("VerifiedBy")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasDefaultValue("admin")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Huid")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HallmarkCertificates_Huid");
+
+                    b.HasIndex("VariantId")
+                        .HasDatabaseName("IX_HallmarkCertificates_VariantId");
+
+                    b.ToTable("HallmarkCertificates");
+                });
+
+            modelBuilder.Entity("ProductService.Models.HallmarkCertificate", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductVariant", "Variant")
+                        .WithMany("HallmarkCertificates")
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Variant");
                 });
 
             modelBuilder.Entity("ProductService.Models.WishlistItem", b =>

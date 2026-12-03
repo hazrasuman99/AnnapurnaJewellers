@@ -29,6 +29,9 @@ namespace ProductService.Data
         // MOD-17: Wishlist
         public DbSet<WishlistItem> WishlistItems => Set<WishlistItem>();
 
+        // MOD-20: Hallmarking
+        public DbSet<HallmarkCertificate> HallmarkCertificates => Set<HallmarkCertificate>();
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -110,6 +113,30 @@ namespace ProductService.Data
                     .WithMany(r => r.HelpfulVoteRecords)
                     .HasForeignKey(v => v.ReviewId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // MOD-20: HallmarkCertificate
+            modelBuilder.Entity<HallmarkCertificate>(e =>
+            {
+                e.HasKey(h => h.Id);
+                e.HasIndex(h => h.Huid)
+                    .IsUnique()
+                    .HasDatabaseName("IX_HallmarkCertificates_Huid");
+                e.HasIndex(h => h.VariantId)
+                    .HasDatabaseName("IX_HallmarkCertificates_VariantId");
+                e.HasOne(h => h.Variant)
+                    .WithMany(v => v.HallmarkCertificates)
+                    .HasForeignKey(h => h.VariantId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.Property(h => h.GrossWeightGrams).HasPrecision(10, 4);
+                e.Property(h => h.Huid).HasMaxLength(10);
+            });
+
+            // MOD-20: Sku + IsHallmarked on ProductVariant
+            modelBuilder.Entity<ProductVariant>(e =>
+            {
+                e.Property(v => v.Sku).HasMaxLength(100);
+                e.Property(v => v.IsHallmarked).HasDefaultValue(false);
             });
 
             // MOD-17: WishlistItem

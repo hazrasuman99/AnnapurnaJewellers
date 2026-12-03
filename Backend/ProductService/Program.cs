@@ -1832,6 +1832,180 @@ app.MapPost("/api/internal/variants/{id:guid}/stock/confirm", async (
 });
 
 /* ════════════════════════════════════════════════════════════════════════════
+   MOD-20 — Hallmarking (BIS HUID)
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── GET /api/variants/{id}/hallmark  —  current certificate for a variant ─
+app.MapGet("/api/variants/{id:guid}/hallmark", async (ProductDbContext db, Guid id) =>
+{
+    var cert = await db.HallmarkCertificates
+        .Where(h => h.VariantId == id && h.Status == HallmarkStatus.Verified)
+        .OrderByDescending(h => h.CreatedAt)
+        .Select(h => new
+        {
+            h.Id, h.Huid, h.Purity, h.Karat, h.AhcName,
+            h.AhcRegistrationNumber, h.HallmarkedDate,
+            h.GrossWeightGrams, h.CertificateUrl, h.CertificateNumber,
+            Status = h.Status.ToString(), h.CreatedAt,
+        })
+        .FirstOrDefaultAsync();
+
+    if (cert == null) return Results.NotFound(new { error = "No verified hallmark certificate found." });
+    return Results.Ok(cert);
+});
+
+// ── POST /api/admin/variants/{id}/hallmark  —  upload certificate ─────────
+app.MapPost("/api/admin/variants/{id:guid}/hallmark", async (
+    ProductDbContext db, HttpContext ctx, Guid id, CreateHallmarkRequest req) =>
+{
+    var variant = await db.ProductVariants.FindAsync(id);
+    if (variant == null) return Results.NotFound(new { error = "Variant not found." });
+
+    // Check HUID uniqueness
+    var huidExists = await db.HallmarkCertificates.AnyAsync(h => h.Huid == req.Huid);
+    if (huidExists)
+        return Results.Conflict(new { error = $"HUID '{req.Huid}' already registered." });
+
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+    var cert = new HallmarkCertificate
+    {
+        VariantId             = id,
+        Huid                  = req.Huid.ToUpperInvariant(),
+        Purity                = req.Purity,
+        Karat                 = req.Karat,
+        AhcName               = req.AhcName,
+        AhcRegistrationNumber = req.AhcRegistrationNumber,
+        HallmarkedDate        = req.HallmarkedDate,
+        GrossWeightGrams      = req.GrossWeightGrams,
+        CertificateUrl        = req.CertificateUrl,
+        CertificateNumber     = req.CertificateNumber,
+        Status                = HallmarkStatus.Pending,
+        CreatedBy             = adminId,
+        CreatedAt             = DateTime.UtcNow,
+        UpdatedAt             = DateTime.UtcNow,
+    };
+    db.HallmarkCertificates.Add(cert);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/admin/variants/{id}/hallmark/{cert.Id}",
+        new { cert.Id, Status = cert.Status.ToString() });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/variants/{id}/hallmarks  —  all certs for a variant ────
+app.MapGet("/api/admin/variants/{id:guid}/hallmarks", async (ProductDbContext db, Guid id) =>
+{
+    var certs = await db.HallmarkCertificates
+        .Where(h => h.VariantId == id)
+        .OrderByDescending(h => h.CreatedAt)
+        .Select(h => new
+        {
+            h.Id, h.Huid, h.Purity, h.Karat, h.AhcName,
+            h.HallmarkedDate, h.GrossWeightGrams,
+            h.CertificateUrl, h.CertificateNumber,
+            Status = h.Status.ToString(),
+            h.VerificationNote, h.VerifiedBy, h.VerifiedAt, h.CreatedAt,
+        })
+        .ToListAsync();
+    return Results.Ok(certs);
+})
+.RequireAuthorization();
+
+// ── PATCH /api/admin/hallmarks/{id}/verify  —  approve / reject ───────────
+app.MapPatch("/api/admin/hallmarks/{id:guid}/verify", async (
+    ProductDbContext db, HttpContext ctx, Guid id, VerifyHallmarkRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+    var cert = await db.HallmarkCertificates
+        .Include(h => h.Variant)
+        .FirstOrDefaultAsync(h => h.Id == id);
+    if (cert == null) return Results.NotFound();
+
+    // If approving: supersede any existing verified cert for same variant
+    if (req.Status == HallmarkStatus.Verified)
+    {
+        var existing = await db.HallmarkCertificates
+            .Where(h => h.VariantId == cert.VariantId
+                     && h.Id != id
+                     && h.Status == HallmarkStatus.Verified)
+            .ToListAsync();
+        foreach (var old in existing)
+        {
+            old.Status    = HallmarkStatus.Superseded;
+            old.UpdatedAt = DateTime.UtcNow;
+        }
+
+        cert.Variant.IsHallmarked = true;
+    }
+    else if (req.Status == HallmarkStatus.Rejected)
+    {
+        // Check if any other verified cert still exists
+        var anyVerified = await db.HallmarkCertificates
+            .AnyAsync(h => h.VariantId == cert.VariantId
+                        && h.Id != id
+                        && h.Status == HallmarkStatus.Verified);
+        if (!anyVerified)
+            cert.Variant.IsHallmarked = false;
+    }
+
+    cert.Status           = req.Status;
+    cert.VerificationNote = req.Note;
+    cert.VerifiedBy       = adminId;
+    cert.VerifiedAt       = DateTime.UtcNow;
+    cert.UpdatedAt        = DateTime.UtcNow;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { Status = cert.Status.ToString(), cert.Variant.IsHallmarked });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/hallmarks/pending  —  pending verification queue ────────
+app.MapGet("/api/admin/hallmarks/pending", async (
+    ProductDbContext db, int page = 1, int pageSize = 25) =>
+{
+    var query = db.HallmarkCertificates
+        .Where(h => h.Status == HallmarkStatus.Pending)
+        .OrderBy(h => h.CreatedAt);
+
+    var total = await query.CountAsync();
+    var items = await query
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Include(h => h.Variant)
+        .Select(h => new
+        {
+            h.Id, h.VariantId, h.Huid, h.Purity, h.Karat,
+            h.AhcName, h.HallmarkedDate, h.GrossWeightGrams,
+            h.CertificateUrl, h.CertificateNumber, h.CreatedBy, h.CreatedAt,
+            ProductId   = h.Variant.ProductId,
+            VariantSku  = h.Variant.Sku,
+        })
+        .ToListAsync();
+
+    return Results.Ok(new { TotalCount = total, Page = page, PageSize = pageSize, Items = items });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/hallmarks/stats  —  hallmarking compliance overview ─────
+app.MapGet("/api/admin/hallmarks/stats", async (ProductDbContext db) =>
+{
+    var totalGoldVariants = await db.ProductVariants.CountAsync();
+    var hallmarked        = await db.ProductVariants.CountAsync(v => v.IsHallmarked);
+    var pendingCerts      = await db.HallmarkCertificates.CountAsync(h => h.Status == HallmarkStatus.Pending);
+    var rejectedCerts     = await db.HallmarkCertificates.CountAsync(h => h.Status == HallmarkStatus.Rejected);
+
+    return Results.Ok(new
+    {
+        TotalVariants           = totalGoldVariants,
+        HallmarkedVariants      = hallmarked,
+        UnhallmarkedVariants    = totalGoldVariants - hallmarked,
+        CompliancePercent       = totalGoldVariants > 0
+            ? Math.Round(hallmarked * 100.0 / totalGoldVariants, 1) : 0,
+        PendingVerifications    = pendingCerts,
+        RejectedCertificates    = rejectedCerts,
+    });
+})
+.RequireAuthorization();
+
+/* ════════════════════════════════════════════════════════════════════════════
    MOD-18 — Admin Dashboard: Product & Inventory Analytics
    ════════════════════════════════════════════════════════════════════════════ */
 
@@ -2301,6 +2475,20 @@ record UpdateProductStatusRequest(
 record SetStockRequest(int StockQuantity, int? LowStockThreshold = null, bool? IsMadeToOrder = null, string? Note = null);
 record AdjustStockRequest(int Delta, string? Note = null);
 record InternalStockRequest(int Quantity, Guid? OrderId = null);
+
+// MOD-20 request records
+record CreateHallmarkRequest(
+    string Huid,
+    string Purity,
+    string Karat,
+    string AhcName,
+    string? AhcRegistrationNumber,
+    DateTime HallmarkedDate,
+    decimal GrossWeightGrams,
+    string? CertificateUrl,
+    string? CertificateNumber);
+
+record VerifyHallmarkRequest(HallmarkStatus Status, string? Note);
 
 // MOD-17 request records
 record AddWishlistItemRequest(Guid ProductId, Guid? VariantId, string? Note);
