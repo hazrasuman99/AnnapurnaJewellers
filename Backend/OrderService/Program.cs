@@ -5,6 +5,8 @@ using OrderService.BackgroundJobs;
 using OrderService.Data;
 using OrderService.Data.Enums;
 using OrderService.DTOs;
+using OrderService.Email.IService;
+using OrderService.Email.Service;
 using OrderService.Invoice.IService;
 using OrderService.Invoice.Service;
 using OrderService.Models;
@@ -60,6 +62,7 @@ builder.Services.AddAuthentication(options =>
 
 builder.Services.AddAuthorization();
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
+builder.Services.AddScoped<IOrderEmailService, OrderEmailService>();
 builder.Services.AddHostedService<PaymentExpiryWorker>();
 
 
@@ -229,10 +232,13 @@ app.MapPost("/api/admin/orders/{orderId:guid}/notes", async (
 ---------------------------------------------------------- */
 app.MapPost("/api/admin/orders/{orderId:guid}/cancel", async (
     Guid orderId,
-    OrderDbContext db
+    OrderDbContext db,
+    IOrderEmailService emailService
 ) =>
 {
-    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId);
     if (order == null)
         return Results.NotFound();
 
@@ -241,6 +247,9 @@ app.MapPost("/api/admin/orders/{orderId:guid}/cancel", async (
 
     order.Status = OrderStatus.Cancelled;
     await db.SaveChangesAsync();
+
+    // 📧 Cancellation email
+    _ = emailService.SendCancelledAsync(order, order.CustomerEmail, order.CustomerName);
 
     return Results.Ok();
 })
@@ -253,10 +262,13 @@ app.MapPost("/api/admin/orders/{orderId:guid}/refund", async (
     Guid orderId,
     RefundRequestDto dto,
     OrderDbContext db,
-    HttpContext ctx
+    HttpContext ctx,
+    IOrderEmailService emailService
 ) =>
 {
-    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId);
     if (order == null)
         return Results.NotFound();
 
@@ -277,6 +289,9 @@ app.MapPost("/api/admin/orders/{orderId:guid}/refund", async (
 
     order.Status = OrderStatus.RefundInitiated;
     await db.SaveChangesAsync();
+
+    // 📧 Refund initiated email
+    _ = emailService.SendRefundInitiatedAsync(order, order.CustomerEmail, order.CustomerName);
 
     return Results.Ok();
 })
@@ -309,10 +324,13 @@ app.MapGet("/api/admin/orders/{orderId:guid}/invoice", async (
 app.MapPost("/api/orders/{orderId:guid}/payment-status", async (
     Guid orderId,
     PaymentStatusUpdateDto dto,
-    OrderDbContext db
+    OrderDbContext db,
+    IOrderEmailService emailService
 ) =>
 {
-    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId);
     if (order == null)
         return Results.NotFound();
 
@@ -331,6 +349,7 @@ app.MapPost("/api/orders/{orderId:guid}/payment-status", async (
     }
 
     // ✅ Valid payment
+    var prevStatus = order.Status;
     order.Status = dto.Status switch
     {
         "Paid" => OrderStatus.Paid,
@@ -339,6 +358,11 @@ app.MapPost("/api/orders/{orderId:guid}/payment-status", async (
     };
 
     await db.SaveChangesAsync();
+
+    // 📧 Payment confirmed email
+    if (order.Status == OrderStatus.Paid && prevStatus != OrderStatus.Paid)
+        _ = emailService.SendPaymentConfirmedAsync(order, order.CustomerEmail, order.CustomerName);
+
     return Results.Ok();
 });
 
@@ -462,7 +486,8 @@ app.MapPost("/api/orders", async (
     CreateOrderRequestDto dto,
     ClaimsPrincipal user,
     OrderDbContext db,
-    IHttpClientFactory httpFactory
+    IHttpClientFactory httpFactory,
+    IOrderEmailService emailService
 ) =>
 {
     if (!user.Identity!.IsAuthenticated)
@@ -548,10 +573,15 @@ app.MapPost("/api/orders", async (
                 ? OrderStatus.PendingConfirmation
                 : OrderStatus.PaymentPending;
 
+    var customerEmail = user.FindFirstValue(ClaimTypes.Email) ?? "";
+    var customerName  = user.FindFirstValue(ClaimTypes.Name)  ?? "Customer";
+
     var order = new Order
     {
         Id = Guid.NewGuid(),
         UserId = userId,
+        CustomerEmail = customerEmail,
+        CustomerName  = customerName,
         OrderNumber = $"ORD-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}",
         Status = status,
         SubTotal = subTotal,
@@ -570,6 +600,9 @@ app.MapPost("/api/orders", async (
 
     db.Orders.Add(order);
     await db.SaveChangesAsync();
+
+    // 📧 Send order confirmation email (fire-and-forget; never throws)
+    _ = emailService.SendOrderConfirmationAsync(order, customerEmail, customerName);
 
     return Results.Ok(new
     {
@@ -631,7 +664,8 @@ async Task<IResult> (
     RefundRequestDto dto,
     ClaimsPrincipal user,
     OrderDbContext db,
-    IHttpClientFactory httpClientFactory
+    IHttpClientFactory httpClientFactory,
+    IOrderEmailService emailService
 ) =>
 {
     var role = user.FindFirstValue(ClaimTypes.Role);
@@ -642,6 +676,7 @@ async Task<IResult> (
     }
 
     var order = await db.Orders
+        .Include(o => o.Items)
         .FirstOrDefaultAsync(o => o.Id == orderId);
 
     if (order == null)
@@ -671,6 +706,9 @@ async Task<IResult> (
     order.Status = OrderStatus.Refunded;
 
     await db.SaveChangesAsync();
+
+    // 📧 Refund initiated email
+    _ = emailService.SendRefundInitiatedAsync(order, order.CustomerEmail, order.CustomerName);
 
     // 3️⃣ Notify PaymentService
     var client = httpClientFactory.CreateClient();
@@ -885,13 +923,16 @@ app.MapPost("/api/admin/orders/{orderId:guid}/status", async (
     Guid orderId,
     AdminUpdateOrderStatusDto dto,
     ClaimsPrincipal user,
-    OrderDbContext db
+    OrderDbContext db,
+    IOrderEmailService emailService
 ) =>
 {
     if (!user.IsInRole("Admin"))
         return Results.Forbid();
 
-    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId);
     if (order == null)
         return Results.NotFound("Order not found");
 
@@ -903,13 +944,23 @@ app.MapPost("/api/admin/orders/{orderId:guid}/status", async (
         });
     }
 
+    var oldStatus = order.Status;
     order.Status = dto.NewStatus;
     await db.SaveChangesAsync();
+
+    // 📧 Status-change emails for customer-facing milestones
+    _ = dto.NewStatus switch
+    {
+        OrderStatus.Shipped   => emailService.SendShippedAsync(order, order.CustomerEmail, order.CustomerName),
+        OrderStatus.Delivered => emailService.SendDeliveredAsync(order, order.CustomerEmail, order.CustomerName),
+        OrderStatus.Cancelled => emailService.SendCancelledAsync(order, order.CustomerEmail, order.CustomerName),
+        _                     => Task.CompletedTask
+    };
 
     return Results.Ok(new
     {
         orderId = order.Id,
-        oldStatus = order.Status.ToString(),
+        oldStatus = oldStatus.ToString(),
         newStatus = dto.NewStatus.ToString()
     });
 })
@@ -1027,13 +1078,14 @@ app.MapPost("/api/admin/orders/{orderId:guid}/confirm", async (
     Guid orderId,
     OrderDbContext db,
     IHttpClientFactory httpFactory,
-    ClaimsPrincipal user
+    ClaimsPrincipal user,
+    IOrderEmailService emailService
 ) =>
 {
     if (!user.IsInRole("Admin"))
         return Results.Forbid();
 
-    var order = await db.Orders.FindAsync(orderId);
+    var order = await db.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.Id == orderId);
     if (order == null)
         return Results.NotFound();
 
@@ -1054,6 +1106,9 @@ app.MapPost("/api/admin/orders/{orderId:guid}/confirm", async (
     });
 
     await db.SaveChangesAsync();
+
+    // 📧 Design confirmed email
+    _ = emailService.SendDesignConfirmedAsync(order, order.CustomerEmail, order.CustomerName);
 
     // Optional payment link generation
     string? paymentUrl = null;
@@ -1155,13 +1210,16 @@ app.MapPost("/api/orders/delivery-promise/preview", async (
 app.MapPost("/api/admin/orders/{orderId:guid}/confirm-cod", async (
     Guid orderId,
     OrderDbContext db,
-    ClaimsPrincipal user
+    ClaimsPrincipal user,
+    IOrderEmailService emailService
 ) =>
 {
     if (!user.IsInRole("Admin"))
         return Results.Forbid();
 
-    var order = await db.Orders.FindAsync(orderId);
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId);
     if (order == null)
         return Results.NotFound();
 
@@ -1180,6 +1238,9 @@ app.MapPost("/api/admin/orders/{orderId:guid}/confirm-cod", async (
     });
 
     await db.SaveChangesAsync();
+
+    // 📧 COD confirmed email
+    _ = emailService.SendCodConfirmedAsync(order, order.CustomerEmail, order.CustomerName);
 
     return Results.Ok();
 })

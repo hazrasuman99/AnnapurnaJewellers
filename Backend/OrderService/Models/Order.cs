@@ -8,6 +8,11 @@ public class Order
 
     public Guid UserId { get; set; }
 
+    // Snapshotted at order creation from JWT claims — used by email service
+    // so admin endpoints don't need to call UserService.
+    public string CustomerEmail { get; set; } = "";
+    public string CustomerName  { get; set; } = "";
+
     public string OrderNumber { get; set; } = null!; // Human-readable
 
     public OrderStatus Status { get; set; }

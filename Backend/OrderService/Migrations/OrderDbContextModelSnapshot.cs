@@ -59,6 +59,14 @@ namespace OrderService.Migrations
                     b.Property<int>("PaymentRetryCount")
                         .HasColumnType("integer");
 
+                    b.Property<string>("CustomerEmail")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("PromiseBasis")
                         .HasColumnType("integer");
 
