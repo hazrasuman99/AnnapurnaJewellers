@@ -2805,6 +2805,537 @@ app.MapGet("/api/admin/gst/returns-summary", async (
 })
 .RequireAuthorization();
 
+// ═══════════════════════════════════════════════════════════════════════════
+// MOD-21 ── CUSTOM ORDERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Helper: generate human-readable request number e.g. CUS-2026-00042
+static async Task<string> GenerateCustomOrderNumber(OrderDbContext db)
+{
+    var year = DateTime.UtcNow.Year;
+    var seq = await db.Database.ExecuteSqlRawAsync(
+        $"UPDATE \"OrderSequenceNumbers\" SET \"LastSequence\" = \"LastSequence\" + 1 WHERE \"Year\" = {year}");
+    if (seq == 0)
+    {
+        await db.Database.ExecuteSqlRawAsync(
+            $"INSERT INTO \"OrderSequenceNumbers\" (\"Year\", \"LastSequence\") VALUES ({year}, 1)");
+    }
+    var row = await db.Database.SqlQueryRaw<int>(
+        $"SELECT \"LastSequence\" FROM \"OrderSequenceNumbers\" WHERE \"Year\" = {year}").FirstOrDefaultAsync();
+    return $"CUS-{year}-{row:D5}";
+}
+
+// Helper: append a status-history entry
+static CustomOrderStatusHistory AppendStatusHistory(
+    CustomOrderRequest req,
+    CustomOrderStatus  to,
+    string             changedBy,
+    string?            note = null)
+{
+    var h = new CustomOrderStatusHistory
+    {
+        CustomOrderRequestId = req.Id,
+        FromStatus           = req.Status,
+        ToStatus             = to,
+        ChangedBy            = changedBy,
+        Note                 = note,
+        ChangedAt            = DateTime.UtcNow,
+    };
+    req.StatusHistory.Add(h);
+    req.Status    = to;
+    req.UpdatedAt = DateTime.UtcNow;
+    return h;
+}
+
+// ── Customer: submit a custom order brief ────────────────────────────────
+app.MapPost("/api/custom-orders", async (
+    HttpContext   ctx,
+    OrderDbContext db,
+    CreateCustomOrderRequest req) =>
+{
+    var userId   = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var userName = ctx.User.FindFirstValue(ClaimTypes.Name) ?? "Customer";
+
+    var reqNumber = await GenerateCustomOrderNumber(db);
+
+    var order = new CustomOrderRequest
+    {
+        RequestNumber   = reqNumber,
+        UserId          = userId,
+        CustomerName    = req.CustomerName,
+        CustomerEmail   = req.CustomerEmail,
+        CustomerPhone   = req.CustomerPhone,
+        JewelleryType   = req.JewelleryType,
+        MetalPreference = req.MetalPreference,
+        StonePreference = req.StonePreference,
+        ApproxWeightGrams   = req.ApproxWeightGrams,
+        DesignDescription   = req.DesignDescription,
+        ReferenceImagesJson = req.ReferenceImagesJson,
+        BudgetRange         = req.BudgetRange,
+        OccasionNote        = req.OccasionNote,
+        RequiredByDate      = req.RequiredByDate,
+        Status    = CustomOrderStatus.Submitted,
+        CreatedAt = DateTime.UtcNow,
+        UpdatedAt = DateTime.UtcNow,
+    };
+
+    order.StatusHistory.Add(new CustomOrderStatusHistory
+    {
+        CustomOrderRequestId = order.Id,
+        FromStatus  = CustomOrderStatus.Draft,
+        ToStatus    = CustomOrderStatus.Submitted,
+        ChangedBy   = userId.ToString(),
+        Note        = "Customer submitted request",
+        ChangedAt   = DateTime.UtcNow,
+    });
+
+    db.CustomOrderRequests.Add(order);
+    await db.SaveChangesAsync();
+
+    return Results.Created($"/api/custom-orders/{order.Id}", new { order.Id, order.RequestNumber, order.Status });
+})
+.RequireAuthorization();
+
+// ── Customer: list own custom orders ────────────────────────────────────
+app.MapGet("/api/custom-orders", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    int            page = 1,
+    int            pageSize = 20) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var skip   = (page - 1) * pageSize;
+
+    var total = await db.CustomOrderRequests
+        .Where(c => c.UserId == userId)
+        .CountAsync();
+
+    var items = await db.CustomOrderRequests
+        .Where(c => c.UserId == userId)
+        .OrderByDescending(c => c.CreatedAt)
+        .Skip(skip).Take(pageSize)
+        .Select(c => new
+        {
+            c.Id, c.RequestNumber, c.JewelleryType, c.MetalPreference,
+            c.Status, c.QuotedAmount, c.CreatedAt, c.UpdatedAt,
+        })
+        .ToListAsync();
+
+    return Results.Ok(new { Total = total, Page = page, PageSize = pageSize, Items = items });
+})
+.RequireAuthorization();
+
+// ── Customer: get custom order detail ────────────────────────────────────
+app.MapGet("/api/custom-orders/{id:guid}", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var order = await db.CustomOrderRequests
+        .Include(c => c.Messages)
+        .Include(c => c.StatusHistory.OrderBy(h => h.ChangedAt))
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (order is null) return Results.NotFound();
+    if (order.UserId != userId) return Results.Forbid();
+
+    // Hide internal fields from customer
+    return Results.Ok(new
+    {
+        order.Id, order.RequestNumber, order.JewelleryType, order.MetalPreference,
+        order.StonePreference, order.ApproxWeightGrams, order.DesignDescription,
+        order.ReferenceImagesJson, order.BudgetRange, order.OccasionNote, order.RequiredByDate,
+        order.Status,
+        order.QuotedAmount, order.AdvanceAmount, order.BalanceAmount,
+        order.QuoteNotes, order.QuotedAt, order.QuoteValidUntil,
+        order.EstimatedCompletionDate,
+        order.WipPhotosJson, order.ReadyAt,
+        order.FulfilledOrderId, order.FulfilledAt,
+        order.CancellationReason, order.CancelledAt,
+        order.CreatedAt, order.UpdatedAt,
+        Messages = order.Messages
+            .Where(m => m.Sender == MessageSender.Admin || m.Sender == MessageSender.Customer)
+            .OrderBy(m => m.SentAt)
+            .Select(m => new { m.Id, m.Sender, m.SenderName, m.Body, m.AttachmentsJson, m.SentAt }),
+        StatusHistory = order.StatusHistory
+            .Select(h => new { h.FromStatus, h.ToStatus, h.Note, h.ChangedAt }),
+    });
+})
+.RequireAuthorization();
+
+// ── Customer: respond to quote (accept / reject) ──────────────────────────
+app.MapPost("/api/custom-orders/{id:guid}/quote-response", async (
+    HttpContext            ctx,
+    OrderDbContext         db,
+    Guid                   id,
+    CustomerQuoteResponse  req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var order  = await db.CustomOrderRequests
+        .Include(c => c.StatusHistory)
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (order is null) return Results.NotFound();
+    if (order.UserId != userId) return Results.Forbid();
+    if (order.Status != CustomOrderStatus.Quoted) return Results.BadRequest(new { error = "No pending quote to respond to." });
+    if (order.QuoteValidUntil.HasValue && order.QuoteValidUntil < DateTime.UtcNow)
+        return Results.BadRequest(new { error = "Quote has expired." });
+
+    var newStatus = req.Accept ? CustomOrderStatus.QuoteAccepted : CustomOrderStatus.QuoteRejected;
+    if (!req.Accept) order.QuoteRejectionReason = req.RejectionReason;
+    order.QuoteRespondedAt = DateTime.UtcNow;
+
+    AppendStatusHistory(order, newStatus, userId.ToString(), req.Accept ? "Customer accepted quote" : req.RejectionReason);
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { order.Id, order.Status });
+})
+.RequireAuthorization();
+
+// ── Customer: approve final piece (ReadyForApproval → ApprovedByCustomer) ─
+app.MapPost("/api/custom-orders/{id:guid}/approve-piece", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id,
+    ApprovePieceRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var order  = await db.CustomOrderRequests
+        .Include(c => c.StatusHistory)
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (order is null) return Results.NotFound();
+    if (order.UserId != userId) return Results.Forbid();
+    if (order.Status != CustomOrderStatus.ReadyForApproval) return Results.BadRequest(new { error = "Piece is not ready for approval yet." });
+
+    order.CustomerApprovedAt   = DateTime.UtcNow;
+    order.CustomerApprovalNote = req.Note;
+    AppendStatusHistory(order, CustomOrderStatus.ApprovedByCustomer, userId.ToString(), req.Note);
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { order.Id, order.Status });
+})
+.RequireAuthorization();
+
+// ── Customer: send a message on a custom order ────────────────────────────
+app.MapPost("/api/custom-orders/{id:guid}/messages", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id,
+    SendCustomOrderMessageRequest req) =>
+{
+    var userId   = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var userName = ctx.User.FindFirstValue(ClaimTypes.Name) ?? "Customer";
+
+    var order = await db.CustomOrderRequests.FindAsync(id);
+    if (order is null) return Results.NotFound();
+    if (order.UserId != userId) return Results.Forbid();
+    if (order.Status == CustomOrderStatus.Fulfilled || order.Status == CustomOrderStatus.Cancelled)
+        return Results.BadRequest(new { error = "Cannot message on a closed request." });
+
+    var msg = new CustomOrderMessage
+    {
+        CustomOrderRequestId = id,
+        Sender           = MessageSender.Customer,
+        SenderName       = userName,
+        Body             = req.Body,
+        AttachmentsJson  = req.AttachmentsJson,
+        SentAt           = DateTime.UtcNow,
+    };
+    db.CustomOrderMessages.Add(msg);
+
+    // If admin was waiting for customer input, flip back to UnderReview
+    if (order.Status == CustomOrderStatus.PendingCustomerInput)
+    {
+        order.Status    = CustomOrderStatus.UnderReview;
+        order.UpdatedAt = DateTime.UtcNow;
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/custom-orders/{id}/messages/{msg.Id}", new { msg.Id, msg.SentAt });
+})
+.RequireAuthorization();
+
+// ── Admin: list all custom orders ────────────────────────────────────────
+app.MapGet("/api/admin/custom-orders", async (
+    OrderDbContext    db,
+    CustomOrderStatus? status,
+    int               page     = 1,
+    int               pageSize = 30) =>
+{
+    var q = db.CustomOrderRequests.AsQueryable();
+    if (status.HasValue) q = q.Where(c => c.Status == status.Value);
+
+    var total = await q.CountAsync();
+    var items = await q
+        .OrderByDescending(c => c.UpdatedAt)
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(c => new
+        {
+            c.Id, c.RequestNumber, c.CustomerName, c.CustomerPhone,
+            c.JewelleryType, c.MetalPreference, c.BudgetRange,
+            c.Status, c.QuotedAmount, c.AssignedTo,
+            c.CreatedAt, c.UpdatedAt,
+        })
+        .ToListAsync();
+
+    return Results.Ok(new { Total = total, Page = page, PageSize = pageSize, Items = items });
+})
+.RequireAuthorization();
+
+// ── Admin: get full custom order detail ──────────────────────────────────
+app.MapGet("/api/admin/custom-orders/{id:guid}", async (
+    OrderDbContext db,
+    Guid           id) =>
+{
+    var order = await db.CustomOrderRequests
+        .Include(c => c.Messages.OrderBy(m => m.SentAt))
+        .Include(c => c.StatusHistory.OrderBy(h => h.ChangedAt))
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    return order is null ? Results.NotFound() : Results.Ok(order);
+})
+.RequireAuthorization();
+
+// ── Admin: update status (UnderReview / PendingCustomerInput / InProduction / ReadyForApproval) ─
+app.MapPatch("/api/admin/custom-orders/{id:guid}/status", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id,
+    AdminUpdateCustomOrderStatusRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+    var order   = await db.CustomOrderRequests
+        .Include(c => c.StatusHistory)
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (order is null) return Results.NotFound();
+
+    var allowed = new[]
+    {
+        CustomOrderStatus.UnderReview,
+        CustomOrderStatus.PendingCustomerInput,
+        CustomOrderStatus.AdvancePaid,
+        CustomOrderStatus.InProduction,
+        CustomOrderStatus.ReadyForApproval,
+    };
+    if (!allowed.Contains(req.NewStatus))
+        return Results.BadRequest(new { error = $"Use the dedicated endpoint to move to {req.NewStatus}." });
+
+    if (req.NewStatus == CustomOrderStatus.InProduction)
+        order.ProductionStartedAt = DateTime.UtcNow;
+    if (req.NewStatus == CustomOrderStatus.ReadyForApproval)
+        order.ReadyAt = DateTime.UtcNow;
+
+    if (!string.IsNullOrWhiteSpace(req.ProductionNotes))
+        order.ProductionNotes = req.ProductionNotes;
+    if (!string.IsNullOrWhiteSpace(req.WipPhotosJson))
+        order.WipPhotosJson = req.WipPhotosJson;
+    if (!string.IsNullOrWhiteSpace(req.EstimatedCompletionDate?.ToString()))
+        order.EstimatedCompletionDate = req.EstimatedCompletionDate;
+    if (!string.IsNullOrWhiteSpace(req.AssignedTo))
+        order.AssignedTo = req.AssignedTo;
+
+    AppendStatusHistory(order, req.NewStatus, adminId, req.Note);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { order.Id, order.Status });
+})
+.RequireAuthorization();
+
+// ── Admin: send quote to customer ────────────────────────────────────────
+app.MapPost("/api/admin/custom-orders/{id:guid}/quote", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id,
+    AdminSendQuoteRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+    var order   = await db.CustomOrderRequests
+        .Include(c => c.StatusHistory)
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (order is null) return Results.NotFound();
+    if (order.Status is not (CustomOrderStatus.Submitted or CustomOrderStatus.UnderReview or CustomOrderStatus.PendingCustomerInput))
+        return Results.BadRequest(new { error = "Cannot quote from current status." });
+
+    order.QuotedAmount    = req.QuotedAmount;
+    order.AdvanceAmount   = req.AdvanceAmount;
+    order.BalanceAmount   = req.QuotedAmount - req.AdvanceAmount;
+    order.QuoteNotes      = req.QuoteNotes;
+    order.QuotedAt        = DateTime.UtcNow;
+    order.QuoteValidUntil = req.QuoteValidUntil;
+    order.QuotedBy        = adminId;
+    order.EstimatedCompletionDate = req.EstimatedCompletionDate;
+
+    AppendStatusHistory(order, CustomOrderStatus.Quoted, adminId, $"Quote ₹{req.QuotedAmount:N0} sent to customer");
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { order.Id, order.Status, order.QuotedAmount });
+})
+.RequireAuthorization();
+
+// ── Admin: send a message to customer ────────────────────────────────────
+app.MapPost("/api/admin/custom-orders/{id:guid}/messages", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id,
+    SendCustomOrderMessageRequest req) =>
+{
+    var adminId   = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+    var adminName = ctx.User.FindFirstValue(ClaimTypes.Name) ?? "Admin";
+
+    var order = await db.CustomOrderRequests.FindAsync(id);
+    if (order is null) return Results.NotFound();
+
+    var msg = new CustomOrderMessage
+    {
+        CustomOrderRequestId = id,
+        Sender           = MessageSender.Admin,
+        SenderName       = adminName,
+        Body             = req.Body,
+        AttachmentsJson  = req.AttachmentsJson,
+        SentAt           = DateTime.UtcNow,
+    };
+    db.CustomOrderMessages.Add(msg);
+
+    // If asking a question, flip to PendingCustomerInput
+    if (req.AskingQuestion == true && order.Status == CustomOrderStatus.UnderReview)
+    {
+        order.Status    = CustomOrderStatus.PendingCustomerInput;
+        order.UpdatedAt = DateTime.UtcNow;
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/admin/custom-orders/{id}/messages/{msg.Id}", new { msg.Id, msg.SentAt });
+})
+.RequireAuthorization();
+
+// ── Admin: fulfil (convert to standard Order skeleton) ───────────────────
+app.MapPost("/api/admin/custom-orders/{id:guid}/fulfil", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id,
+    AdminFulfilCustomOrderRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+    var order   = await db.CustomOrderRequests
+        .Include(c => c.StatusHistory)
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (order is null) return Results.NotFound();
+    if (order.Status != CustomOrderStatus.ApprovedByCustomer)
+        return Results.BadRequest(new { error = "Customer must approve the piece before fulfilment." });
+
+    order.FulfilledOrderId = req.LinkedOrderId;
+    order.FulfilledAt      = DateTime.UtcNow;
+
+    AppendStatusHistory(order, CustomOrderStatus.Fulfilled, adminId,
+        req.LinkedOrderId.HasValue
+            ? $"Fulfilled; linked to order {req.LinkedOrderId}"
+            : "Fulfilled; no linked order");
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { order.Id, order.Status, order.FulfilledOrderId });
+})
+.RequireAuthorization();
+
+// ── Admin: cancel a custom order ─────────────────────────────────────────
+app.MapPost("/api/admin/custom-orders/{id:guid}/cancel", async (
+    HttpContext    ctx,
+    OrderDbContext db,
+    Guid           id,
+    CancelCustomOrderRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+    var order   = await db.CustomOrderRequests
+        .Include(c => c.StatusHistory)
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (order is null) return Results.NotFound();
+    if (order.Status is CustomOrderStatus.Fulfilled or CustomOrderStatus.Cancelled)
+        return Results.BadRequest(new { error = "Cannot cancel an already-closed request." });
+
+    order.CancellationReason = req.Reason;
+    order.CancelledAt        = DateTime.UtcNow;
+    order.CancelledBy        = adminId;
+    AppendStatusHistory(order, CustomOrderStatus.Cancelled, adminId, req.Reason);
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { order.Id, order.Status });
+})
+.RequireAuthorization();
+
+// ── Admin: dashboard for custom orders ───────────────────────────────────
+app.MapGet("/api/admin/custom-orders/stats", async (OrderDbContext db) =>
+{
+    var byStatus = await db.CustomOrderRequests
+        .GroupBy(c => c.Status)
+        .Select(g => new { Status = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    var totalQuoted = await db.CustomOrderRequests
+        .Where(c => c.QuotedAmount.HasValue)
+        .SumAsync(c => c.QuotedAmount!.Value);
+
+    var pending = await db.CustomOrderRequests
+        .CountAsync(c => c.Status == CustomOrderStatus.Submitted
+                      || c.Status == CustomOrderStatus.UnderReview
+                      || c.Status == CustomOrderStatus.PendingCustomerInput);
+
+    return Results.Ok(new
+    {
+        ByStatus      = byStatus,
+        TotalPending  = pending,
+        TotalQuotedValue = Math.Round(totalQuoted, 2),
+    });
+})
+.RequireAuthorization();
+
+// ── Request records ───────────────────────────────────────────────────────
+record CreateCustomOrderRequest(
+    string    CustomerName,
+    string    CustomerEmail,
+    string    CustomerPhone,
+    string    JewelleryType,
+    string    MetalPreference,
+    string?   StonePreference,
+    decimal?  ApproxWeightGrams,
+    string?   DesignDescription,
+    string?   ReferenceImagesJson,
+    string?   BudgetRange,
+    string?   OccasionNote,
+    DateTime? RequiredByDate
+);
+
+record CustomerQuoteResponse(bool Accept, string? RejectionReason);
+
+record ApprovePieceRequest(string? Note);
+
+record SendCustomOrderMessageRequest(string Body, string? AttachmentsJson, bool? AskingQuestion);
+
+record AdminUpdateCustomOrderStatusRequest(
+    CustomOrderStatus NewStatus,
+    string?           Note,
+    string?           ProductionNotes,
+    string?           WipPhotosJson,
+    DateTime?         EstimatedCompletionDate,
+    string?           AssignedTo
+);
+
+record AdminSendQuoteRequest(
+    decimal   QuotedAmount,
+    decimal   AdvanceAmount,
+    string?   QuoteNotes,
+    DateTime? QuoteValidUntil,
+    DateTime? EstimatedCompletionDate
+);
+
+record AdminFulfilCustomOrderRequest(Guid? LinkedOrderId);
+
+record CancelCustomOrderRequest(string Reason);
+
 app.Run();
 
 // ── Coupon evaluation helper (shared by validate + checkout) ─────────────────

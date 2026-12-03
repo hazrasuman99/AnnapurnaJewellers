@@ -23,6 +23,11 @@ namespace OrderService.Data
         public DbSet<Coupon> Coupons => Set<Coupon>();
         public DbSet<CouponUsage> CouponUsages => Set<CouponUsage>();
 
+        // MOD-21: Custom Orders
+        public DbSet<CustomOrderRequest> CustomOrderRequests => Set<CustomOrderRequest>();
+        public DbSet<CustomOrderMessage> CustomOrderMessages => Set<CustomOrderMessage>();
+        public DbSet<CustomOrderStatusHistory> CustomOrderStatusHistories => Set<CustomOrderStatusHistory>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyConfiguration(new OrderConfiguration());
@@ -78,6 +83,62 @@ namespace OrderService.Data
                 b.HasIndex(u => new { u.CouponId, u.UserId }).HasDatabaseName("IX_CouponUsages_CouponId_UserId");
                 b.Property(u => u.DiscountApplied).HasColumnType("numeric(18,2)");
                 b.Property(u => u.UsedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-21: CustomOrderRequest ──────────────────────────────────
+            modelBuilder.Entity<CustomOrderRequest>(b =>
+            {
+                b.ToTable("CustomOrderRequests");
+                b.HasKey(c => c.Id);
+                b.Property(c => c.RequestNumber).IsRequired().HasMaxLength(30);
+                b.HasIndex(c => c.RequestNumber).IsUnique().HasDatabaseName("IX_CustomOrderRequests_RequestNumber");
+                b.HasIndex(c => c.UserId).HasDatabaseName("IX_CustomOrderRequests_UserId");
+                b.HasIndex(c => c.Status).HasDatabaseName("IX_CustomOrderRequests_Status");
+                b.Property(c => c.CustomerName).IsRequired().HasMaxLength(200);
+                b.Property(c => c.CustomerEmail).IsRequired().HasMaxLength(200);
+                b.Property(c => c.CustomerPhone).IsRequired().HasMaxLength(20);
+                b.Property(c => c.JewelleryType).IsRequired().HasMaxLength(100);
+                b.Property(c => c.MetalPreference).IsRequired().HasMaxLength(100);
+                b.Property(c => c.ApproxWeightGrams).HasColumnType("numeric(10,4)");
+                b.Property(c => c.QuotedAmount).HasColumnType("numeric(18,2)");
+                b.Property(c => c.AdvanceAmount).HasColumnType("numeric(18,2)");
+                b.Property(c => c.BalanceAmount).HasColumnType("numeric(18,2)");
+                b.Property(c => c.Status).HasConversion<int>().HasDefaultValue(CustomOrderStatus.Draft);
+                b.Property(c => c.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+                b.Property(c => c.UpdatedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-21: CustomOrderMessage ──────────────────────────────────
+            modelBuilder.Entity<CustomOrderMessage>(b =>
+            {
+                b.ToTable("CustomOrderMessages");
+                b.HasKey(m => m.Id);
+                b.Property(m => m.SenderName).IsRequired().HasMaxLength(200);
+                b.Property(m => m.Body).IsRequired();
+                b.Property(m => m.Sender).HasConversion<int>();
+                b.HasOne(m => m.CustomOrderRequest)
+                 .WithMany(c => c.Messages)
+                 .HasForeignKey(m => m.CustomOrderRequestId)
+                 .OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(m => m.CustomOrderRequestId).HasDatabaseName("IX_CustomOrderMessages_CustomOrderRequestId");
+                b.Property(m => m.SentAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-21: CustomOrderStatusHistory ───────────────────────────
+            modelBuilder.Entity<CustomOrderStatusHistory>(b =>
+            {
+                b.ToTable("CustomOrderStatusHistories");
+                b.HasKey(h => h.Id);
+                b.Property(h => h.FromStatus).HasConversion<int>();
+                b.Property(h => h.ToStatus).HasConversion<int>();
+                b.Property(h => h.ChangedBy).IsRequired().HasMaxLength(256);
+                b.Property(h => h.Note).HasMaxLength(1000);
+                b.HasOne(h => h.CustomOrderRequest)
+                 .WithMany(c => c.StatusHistory)
+                 .HasForeignKey(h => h.CustomOrderRequestId)
+                 .OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(h => h.CustomOrderRequestId).HasDatabaseName("IX_CustomOrderStatusHistories_CustomOrderRequestId");
+                b.Property(h => h.ChangedAt).HasDefaultValueSql("timezone('utc', now())");
             });
 
             base.OnModelCreating(modelBuilder);

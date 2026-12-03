@@ -660,6 +660,92 @@ namespace OrderService.Migrations
                     b.ToTable("OrderSequenceNumbers");
                 });
 
+            // MOD-21: CustomOrderRequest
+            modelBuilder.Entity("OrderService.Models.CustomOrderRequest", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<string>("RequestNumber").IsRequired().HasMaxLength(30).HasColumnType("character varying(30)");
+                    b.Property<Guid>("UserId").HasColumnType("uuid");
+                    b.Property<string>("CustomerName").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<string>("CustomerEmail").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<string>("CustomerPhone").IsRequired().HasMaxLength(20).HasColumnType("character varying(20)");
+                    b.Property<string>("JewelleryType").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+                    b.Property<string>("MetalPreference").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+                    b.Property<string>("StonePreference").HasColumnType("text");
+                    b.Property<decimal?>("ApproxWeightGrams").HasColumnType("numeric(10,4)");
+                    b.Property<string>("DesignDescription").HasColumnType("text");
+                    b.Property<string>("ReferenceImagesJson").HasColumnType("text");
+                    b.Property<string>("BudgetRange").HasColumnType("text");
+                    b.Property<string>("OccasionNote").HasColumnType("text");
+                    b.Property<DateTime?>("RequiredByDate").HasColumnType("timestamp with time zone");
+                    b.Property<int>("Status").HasDefaultValue(0).HasColumnType("integer");
+                    b.Property<decimal?>("QuotedAmount").HasColumnType("numeric(18,2)");
+                    b.Property<decimal?>("AdvanceAmount").HasColumnType("numeric(18,2)");
+                    b.Property<decimal?>("BalanceAmount").HasColumnType("numeric(18,2)");
+                    b.Property<string>("QuoteNotes").HasColumnType("text");
+                    b.Property<DateTime?>("QuotedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("QuoteValidUntil").HasColumnType("timestamp with time zone");
+                    b.Property<string>("QuotedBy").HasColumnType("text");
+                    b.Property<DateTime?>("QuoteRespondedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("QuoteRejectionReason").HasColumnType("text");
+                    b.Property<DateTime?>("ProductionStartedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("EstimatedCompletionDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ProductionNotes").HasColumnType("text");
+                    b.Property<string>("WipPhotosJson").HasColumnType("text");
+                    b.Property<DateTime?>("ReadyAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("CustomerApprovedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("CustomerApprovalNote").HasColumnType("text");
+                    b.Property<Guid?>("FulfilledOrderId").HasColumnType("uuid");
+                    b.Property<DateTime?>("FulfilledAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("CancellationReason").HasColumnType("text");
+                    b.Property<DateTime?>("CancelledAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("CancelledBy").HasColumnType("text");
+                    b.Property<string>("AssignedTo").HasColumnType("text");
+                    b.Property<string>("InternalNotes").HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasDefaultValueSql("timezone('utc', now())").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("UpdatedAt").HasDefaultValueSql("timezone('utc', now())").HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequestNumber").IsUnique().HasDatabaseName("IX_CustomOrderRequests_RequestNumber");
+                    b.HasIndex("UserId").HasDatabaseName("IX_CustomOrderRequests_UserId");
+                    b.HasIndex("Status").HasDatabaseName("IX_CustomOrderRequests_Status");
+
+                    b.ToTable("CustomOrderRequests");
+                });
+
+            // MOD-21: CustomOrderMessage
+            modelBuilder.Entity("OrderService.Models.CustomOrderMessage", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CustomOrderRequestId").HasColumnType("uuid");
+                    b.Property<int>("Sender").HasColumnType("integer");
+                    b.Property<string>("SenderName").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<string>("Body").IsRequired().HasColumnType("text");
+                    b.Property<string>("AttachmentsJson").HasColumnType("text");
+                    b.Property<DateTime>("SentAt").HasDefaultValueSql("timezone('utc', now())").HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+                    b.HasIndex("CustomOrderRequestId").HasDatabaseName("IX_CustomOrderMessages_CustomOrderRequestId");
+                    b.ToTable("CustomOrderMessages");
+                });
+
+            // MOD-21: CustomOrderStatusHistory
+            modelBuilder.Entity("OrderService.Models.CustomOrderStatusHistory", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CustomOrderRequestId").HasColumnType("uuid");
+                    b.Property<int>("FromStatus").HasColumnType("integer");
+                    b.Property<int>("ToStatus").HasColumnType("integer");
+                    b.Property<string>("Note").HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.Property<string>("ChangedBy").IsRequired().HasMaxLength(256).HasColumnType("character varying(256)");
+                    b.Property<DateTime>("ChangedAt").HasDefaultValueSql("timezone('utc', now())").HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+                    b.HasIndex("CustomOrderRequestId").HasDatabaseName("IX_CustomOrderStatusHistories_CustomOrderRequestId");
+                    b.ToTable("CustomOrderStatusHistories");
+                });
+
             modelBuilder.Entity("OrderService.Models.OrderStatusHistory", b =>
                 {
                     b.HasOne("OrderService.Models.Order", "Order")
@@ -670,6 +756,38 @@ namespace OrderService.Migrations
 
                     b.Navigation("Order");
                 });
+
+            // MOD-21: CustomOrderMessage navigation
+            modelBuilder.Entity("OrderService.Models.CustomOrderMessage", b =>
+                {
+                    b.HasOne("OrderService.Models.CustomOrderRequest", "CustomOrderRequest")
+                        .WithMany("Messages")
+                        .HasForeignKey("CustomOrderRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CustomOrderRequest");
+                });
+
+            // MOD-21: CustomOrderStatusHistory navigation
+            modelBuilder.Entity("OrderService.Models.CustomOrderStatusHistory", b =>
+                {
+                    b.HasOne("OrderService.Models.CustomOrderRequest", "CustomOrderRequest")
+                        .WithMany("StatusHistory")
+                        .HasForeignKey("CustomOrderRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CustomOrderRequest");
+                });
+
+            // MOD-21: CustomOrderRequest navigations
+            modelBuilder.Entity("OrderService.Models.CustomOrderRequest", b =>
+                {
+                    b.Navigation("Messages");
+                    b.Navigation("StatusHistory");
+                });
+
 #pragma warning restore 612, 618
         }
     }
