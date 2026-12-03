@@ -29,6 +29,22 @@ namespace ProductService.Models
         // 🔥 BUSINESS FLAG (NEW)
         public PurchaseIntent PurchaseIntent { get; set; }
             = PurchaseIntent.Direct;
+
+        // ── MOD-12: Inventory ──────────────────────────────────────────────────
+        /// <summary>Total physical units in stock.</summary>
+        public int StockQuantity { get; set; } = 0;
+
+        /// <summary>Units held by active (non-delivered, non-cancelled) orders.</summary>
+        public int ReservedQuantity { get; set; } = 0;
+
+        /// <summary>At or below this level, Product.Status flips to LowStock.</summary>
+        public int LowStockThreshold { get; set; } = 2;
+
+        /// <summary>When true, stock is treated as infinite (MadeToOrder items).</summary>
+        public bool IsMadeToOrder { get; set; } = false;
+
+        /// <summary>Available = StockQuantity - ReservedQuantity (computed).</summary>
+        public int AvailableQuantity => IsMadeToOrder ? int.MaxValue : StockQuantity - ReservedQuantity;
     }
 
 }

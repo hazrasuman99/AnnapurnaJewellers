@@ -202,6 +202,14 @@ namespace ProductService.Migrations
                     b.Property<decimal>("FinalPrice")
                         .HasColumnType("numeric");
 
+                    b.Property<bool>("IsMadeToOrder")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LowStockThreshold")
+                        .HasDefaultValue(2)
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("MakingChargePerGram")
                         .HasColumnType("numeric");
 
@@ -212,6 +220,14 @@ namespace ProductService.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<int>("PurchaseIntent")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ReservedQuantity")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StockQuantity")
+                        .HasDefaultValue(0)
                         .HasColumnType("integer");
 
                     b.Property<decimal>("WastagePercentage")
@@ -228,6 +244,46 @@ namespace ProductService.Migrations
                     b.HasIndex("ProductId");
 
                     b.ToTable("ProductVariants");
+                });
+
+            // MOD-12: StockMovementLog
+            modelBuilder.Entity("ProductService.Models.StockMovementLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("MovementType")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("VariantId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VariantId");
+
+                    b.HasIndex("VariantId", "CreatedAt")
+                        .HasDatabaseName("IX_StockMovementLogs_VariantId_CreatedAt");
+
+                    b.ToTable("StockMovementLogs");
                 });
 
             modelBuilder.Entity("ProductService.Models.RateHistory", b =>
@@ -452,6 +508,17 @@ namespace ProductService.Migrations
                         .IsRequired();
 
                     b.Navigation("ProductVariant");
+                });
+
+            modelBuilder.Entity("ProductService.Models.StockMovementLog", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductVariant", "Variant")
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Variant");
                 });
 
             modelBuilder.Entity("ProductService.Models.Category", b =>

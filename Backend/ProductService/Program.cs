@@ -1430,6 +1430,278 @@ if (app.Environment.IsDevelopment())
     ProductSeeder.SeedInitialData(app);
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// MOD-12 — INVENTORY MANAGEMENT
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Helper: auto-transition Product.Status based on stock ────────────────────
+async Task UpdateProductStatusFromStock(ProductDbContext db, ProductVariant variant)
+{
+    var product = await db.Products.FindAsync(variant.ProductId);
+    if (product is null) return;
+
+    // Don't touch Draft / ComingSoon / Discontinued
+    var managed = new[] { (int)ProductStatus.Available, (int)ProductStatus.LowStock, (int)ProductStatus.OutOfStock, (int)ProductStatus.MadeToOrder };
+    if (!managed.Contains(product.Status)) return;
+
+    if (variant.IsMadeToOrder)
+        product.Status = (int)ProductStatus.MadeToOrder;
+    else if (variant.StockQuantity <= 0)
+        product.Status = (int)ProductStatus.OutOfStock;
+    else if (variant.StockQuantity <= variant.LowStockThreshold)
+        product.Status = (int)ProductStatus.LowStock;
+    else
+        product.Status = (int)ProductStatus.Available;
+}
+
+// ── Admin: set absolute stock level (restock) ─────────────────────────────────
+app.MapPut("/api/admin/variants/{id:guid}/stock", async (
+    Guid id,
+    SetStockRequest req,
+    HttpContext ctx,
+    ProductDbContext db
+) =>
+{
+    var variant = await db.ProductVariants.FindAsync(id);
+    if (variant is null) return Results.NotFound();
+
+    var adminEmail = ctx.User.FindFirst("email")?.Value ?? ctx.User.Identity?.Name ?? "admin";
+    var delta = req.StockQuantity - variant.StockQuantity;
+
+    variant.StockQuantity = req.StockQuantity;
+    if (req.LowStockThreshold.HasValue) variant.LowStockThreshold = req.LowStockThreshold.Value;
+    if (req.IsMadeToOrder.HasValue) variant.IsMadeToOrder = req.IsMadeToOrder.Value;
+
+    db.StockMovementLogs.Add(new StockMovementLog
+    {
+        VariantId    = id,
+        MovementType = StockMovementType.Restock,
+        Quantity     = delta,
+        Note         = req.Note ?? $"Stock set to {req.StockQuantity}",
+        CreatedBy    = adminEmail,
+        CreatedAt    = DateTime.UtcNow,
+    });
+
+    await UpdateProductStatusFromStock(db, variant);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        variant.Id,
+        variant.StockQuantity,
+        variant.ReservedQuantity,
+        variant.LowStockThreshold,
+        variant.IsMadeToOrder,
+        variant.AvailableQuantity,
+    });
+}).RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: manual stock adjustment (can be +/-) ───────────────────────────────
+app.MapPost("/api/admin/variants/{id:guid}/stock/adjust", async (
+    Guid id,
+    AdjustStockRequest req,
+    HttpContext ctx,
+    ProductDbContext db
+) =>
+{
+    var variant = await db.ProductVariants.FindAsync(id);
+    if (variant is null) return Results.NotFound();
+
+    var adminEmail = ctx.User.FindFirst("email")?.Value ?? ctx.User.Identity?.Name ?? "admin";
+    variant.StockQuantity = Math.Max(0, variant.StockQuantity + req.Delta);
+
+    db.StockMovementLogs.Add(new StockMovementLog
+    {
+        VariantId    = id,
+        MovementType = StockMovementType.Adjustment,
+        Quantity     = req.Delta,
+        Note         = req.Note,
+        CreatedBy    = adminEmail,
+        CreatedAt    = DateTime.UtcNow,
+    });
+
+    await UpdateProductStatusFromStock(db, variant);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        variant.Id,
+        variant.StockQuantity,
+        variant.ReservedQuantity,
+        variant.AvailableQuantity,
+    });
+}).RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: full inventory report ──────────────────────────────────────────────
+app.MapGet("/api/admin/inventory", async (ProductDbContext db) =>
+{
+    var rows = await db.ProductVariants
+        .Include(v => v.Product)
+        .Include(v => v.MetalPurity)
+        .OrderBy(v => v.Product.Name)
+        .Select(v => new
+        {
+            v.Id,
+            ProductId   = v.ProductId,
+            ProductName = v.Product.Name,
+            MetalPurity = v.MetalPurity.Name,
+            v.WeightInGrams,
+            v.StockQuantity,
+            v.ReservedQuantity,
+            AvailableQuantity = v.IsMadeToOrder ? -1 : v.StockQuantity - v.ReservedQuantity,
+            v.LowStockThreshold,
+            v.IsMadeToOrder,
+            ProductStatus = v.Product.Status,
+        })
+        .ToListAsync();
+
+    return Results.Ok(rows);
+}).RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: low-stock / out-of-stock report ────────────────────────────────────
+app.MapGet("/api/admin/inventory/low-stock", async (ProductDbContext db) =>
+{
+    var rows = await db.ProductVariants
+        .Include(v => v.Product)
+        .Include(v => v.MetalPurity)
+        .Where(v => !v.IsMadeToOrder && v.StockQuantity <= v.LowStockThreshold)
+        .OrderBy(v => v.StockQuantity)
+        .Select(v => new
+        {
+            v.Id,
+            ProductId   = v.ProductId,
+            ProductName = v.Product.Name,
+            MetalPurity = v.MetalPurity.Name,
+            v.StockQuantity,
+            v.ReservedQuantity,
+            AvailableQuantity = v.StockQuantity - v.ReservedQuantity,
+            v.LowStockThreshold,
+            IsOutOfStock = v.StockQuantity <= 0,
+        })
+        .ToListAsync();
+
+    return Results.Ok(rows);
+}).RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: stock movement history for a variant ───────────────────────────────
+app.MapGet("/api/admin/variants/{id:guid}/stock/history", async (
+    Guid id,
+    int? limit,
+    ProductDbContext db
+) =>
+{
+    var take = Math.Min(limit ?? 50, 200);
+    var logs = await db.StockMovementLogs
+        .Where(l => l.VariantId == id)
+        .OrderByDescending(l => l.CreatedAt)
+        .Take(take)
+        .Select(l => new
+        {
+            l.Id,
+            l.MovementType,
+            l.Quantity,
+            l.OrderId,
+            l.Note,
+            l.CreatedBy,
+            l.CreatedAt,
+        })
+        .ToListAsync();
+
+    return Results.Ok(logs);
+}).RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Internal: reserve units when order is placed ─────────────────────────────
+// Called by OrderService. No JWT auth (internal network only).
+app.MapPost("/api/internal/variants/{id:guid}/stock/reserve", async (
+    Guid id,
+    InternalStockRequest req,
+    ProductDbContext db
+) =>
+{
+    var variant = await db.ProductVariants.FindAsync(id);
+    if (variant is null) return Results.NotFound(new { error = "Variant not found" });
+    if (variant.IsMadeToOrder) return Results.Ok(new { reserved = true, isMadeToOrder = true });
+
+    var available = variant.StockQuantity - variant.ReservedQuantity;
+    if (available < req.Quantity)
+        return Results.Conflict(new { error = "Insufficient stock", available });
+
+    variant.ReservedQuantity += req.Quantity;
+
+    db.StockMovementLogs.Add(new StockMovementLog
+    {
+        VariantId    = id,
+        MovementType = StockMovementType.Reserve,
+        Quantity     = req.Quantity,
+        OrderId      = req.OrderId,
+        Note         = $"Reserved for order {req.OrderId}",
+        CreatedBy    = "system",
+        CreatedAt    = DateTime.UtcNow,
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { reserved = true, variant.ReservedQuantity });
+});
+
+// ── Internal: release reservation on cancel / return ─────────────────────────
+app.MapPost("/api/internal/variants/{id:guid}/stock/release", async (
+    Guid id,
+    InternalStockRequest req,
+    ProductDbContext db
+) =>
+{
+    var variant = await db.ProductVariants.FindAsync(id);
+    if (variant is null) return Results.NotFound(new { error = "Variant not found" });
+    if (variant.IsMadeToOrder) return Results.Ok(new { released = true, isMadeToOrder = true });
+
+    variant.ReservedQuantity = Math.Max(0, variant.ReservedQuantity - req.Quantity);
+
+    db.StockMovementLogs.Add(new StockMovementLog
+    {
+        VariantId    = id,
+        MovementType = StockMovementType.Release,
+        Quantity     = req.Quantity,
+        OrderId      = req.OrderId,
+        Note         = $"Released from order {req.OrderId}",
+        CreatedBy    = "system",
+        CreatedAt    = DateTime.UtcNow,
+    });
+
+    await UpdateProductStatusFromStock(db, variant);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { released = true, variant.ReservedQuantity });
+});
+
+// ── Internal: confirm delivery — deduct stock permanently ────────────────────
+app.MapPost("/api/internal/variants/{id:guid}/stock/confirm", async (
+    Guid id,
+    InternalStockRequest req,
+    ProductDbContext db
+) =>
+{
+    var variant = await db.ProductVariants.FindAsync(id);
+    if (variant is null) return Results.NotFound(new { error = "Variant not found" });
+    if (variant.IsMadeToOrder) return Results.Ok(new { confirmed = true, isMadeToOrder = true });
+
+    variant.StockQuantity    = Math.Max(0, variant.StockQuantity - req.Quantity);
+    variant.ReservedQuantity = Math.Max(0, variant.ReservedQuantity - req.Quantity);
+
+    db.StockMovementLogs.Add(new StockMovementLog
+    {
+        VariantId    = id,
+        MovementType = StockMovementType.Confirm,
+        Quantity     = -req.Quantity,
+        OrderId      = req.OrderId,
+        Note         = $"Confirmed delivered for order {req.OrderId}",
+        CreatedBy    = "system",
+        CreatedAt    = DateTime.UtcNow,
+    });
+
+    await UpdateProductStatusFromStock(db, variant);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { confirmed = true, variant.StockQuantity, variant.AvailableQuantity });
+});
+
 app.Run();
 
 // -------------------- LOCAL RECORDS --------------------
@@ -1485,5 +1757,8 @@ record UpdateProductStatusRequest(
     DateTime? PublishAt = null
 );
 
-
+// ── MOD-12 request records ────────────────────────────────────────────────────
+record SetStockRequest(int StockQuantity, int? LowStockThreshold = null, bool? IsMadeToOrder = null, string? Note = null);
+record AdjustStockRequest(int Delta, string? Note = null);
+record InternalStockRequest(int Quantity, Guid? OrderId = null);
 
