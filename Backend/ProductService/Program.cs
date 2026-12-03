@@ -1832,6 +1832,95 @@ app.MapPost("/api/internal/variants/{id:guid}/stock/confirm", async (
 });
 
 /* ════════════════════════════════════════════════════════════════════════════
+   MOD-18 — Admin Dashboard: Product & Inventory Analytics
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── GET /api/admin/dashboard/products  —  inventory + catalogue KPIs ──────
+app.MapGet("/api/admin/dashboard/products", async (ProductDbContext db) =>
+{
+    // Catalogue counts by status
+    var byStatus = await db.Products
+        .GroupBy(p => p.Status)
+        .Select(g => new { Status = g.Key.ToString(), Count = g.Count() })
+        .ToListAsync();
+
+    // Inventory alerts: low stock variants (available <= threshold, not MTO)
+    var lowStock = await db.ProductVariants
+        .Where(v => !v.IsMadeToOrder
+                 && v.StockQuantity - v.ReservedQuantity <= v.LowStockThreshold
+                 && v.StockQuantity > 0)
+        .Include(v => v.Product)
+        .OrderBy(v => v.StockQuantity - v.ReservedQuantity)
+        .Take(20)
+        .Select(v => new
+        {
+            v.Id,
+            v.Sku,
+            ProductId   = v.ProductId,
+            ProductName = v.Product.Name,
+            Available   = v.StockQuantity - v.ReservedQuantity,
+            v.LowStockThreshold,
+        })
+        .ToListAsync();
+
+    // Out-of-stock count
+    var outOfStock = await db.ProductVariants
+        .CountAsync(v => !v.IsMadeToOrder && v.StockQuantity - v.ReservedQuantity <= 0);
+
+    // Top 10 wishlisted products
+    var topWishlisted = await db.WishlistItems
+        .GroupBy(w => w.ProductId)
+        .Select(g => new { ProductId = g.Key, WishlistCount = g.Count() })
+        .OrderByDescending(x => x.WishlistCount)
+        .Take(10)
+        .Join(db.Products, x => x.ProductId, p => p.Id,
+            (x, p) => new { p.Id, p.Name, x.WishlistCount, p.RatingAverage, p.RatingCount })
+        .ToListAsync();
+
+    // Top 10 rated products (min 3 reviews)
+    var topRated = await db.Products
+        .Where(p => p.RatingCount >= 3)
+        .OrderByDescending(p => p.RatingAverage)
+        .Take(10)
+        .Select(p => new { p.Id, p.Name, p.RatingAverage, p.RatingCount })
+        .ToListAsync();
+
+    // Pending review queue count
+    var pendingReviews = await db.Reviews
+        .CountAsync(r => r.Status == ReviewStatus.Pending);
+
+    return Results.Ok(new
+    {
+        CatalogueByStatus = byStatus,
+        LowStockAlerts    = lowStock,
+        OutOfStockCount   = outOfStock,
+        TopWishlisted     = topWishlisted,
+        TopRated          = topRated,
+        PendingReviews    = pendingReviews,
+    });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/dashboard/products/stock-summary  —  quick stock totals
+app.MapGet("/api/admin/dashboard/products/stock-summary", async (ProductDbContext db) =>
+{
+    var summary = await db.ProductVariants
+        .GroupBy(_ => 1)
+        .Select(g => new
+        {
+            TotalVariants   = g.Count(),
+            TotalStock      = g.Sum(v => v.StockQuantity),
+            TotalReserved   = g.Sum(v => v.ReservedQuantity),
+            TotalAvailable  = g.Sum(v => v.StockQuantity - v.ReservedQuantity),
+            MadeToOrderCount = g.Count(v => v.IsMadeToOrder),
+        })
+        .FirstOrDefaultAsync();
+
+    return Results.Ok(summary);
+})
+.RequireAuthorization();
+
+/* ════════════════════════════════════════════════════════════════════════════
    MOD-17 — Wishlist
    ════════════════════════════════════════════════════════════════════════════ */
 

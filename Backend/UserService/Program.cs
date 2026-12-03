@@ -473,6 +473,86 @@ app.MapDelete("/api/account/family/{id}", async (
 
 
 /* ════════════════════════════════════════════════════════════════════════════
+   MOD-18 — Admin Dashboard: User & Loyalty Analytics
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── GET /api/admin/dashboard/users  —  user growth + loyalty + gold KPIs ──
+app.MapGet("/api/admin/dashboard/users", async (
+    AuthDbContext db,
+    int days = 30) =>
+{
+    var since = DateTime.UtcNow.AddDays(-days);
+
+    // New registrations in window
+    var newUsers = await db.Users.CountAsync(u => u.CreatedAt >= since);
+    var totalUsers = await db.Users.CountAsync();
+
+    // Users by auth provider
+    var byProvider = await db.Users
+        .GroupBy(u => u.AuthProvider)
+        .Select(g => new { Provider = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    // Loyalty tier distribution
+    var tierDist = await db.LoyaltyAccounts
+        .GroupBy(a => a.Tier)
+        .Select(g => new { Tier = g.Key.ToString(), Count = g.Count(), TotalPoints = g.Sum(a => a.PointsBalance) })
+        .ToListAsync();
+
+    var loyaltySummary = await db.LoyaltyAccounts
+        .GroupBy(_ => 1)
+        .Select(g => new
+        {
+            TotalAccounts         = g.Count(),
+            TotalPointsIssued     = g.Sum(a => a.LifetimePointsEarned),
+            TotalPointsOutstanding = g.Sum(a => a.PointsBalance),
+        })
+        .FirstOrDefaultAsync();
+
+    // Gold Savings Scheme stats
+    var goldStats = await db.GoldSavingsSchemes
+        .GroupBy(s => s.Status)
+        .Select(g => new
+        {
+            Status       = g.Key.ToString(),
+            Count        = g.Count(),
+            TotalPaid    = g.Sum(s => s.TotalPaid),
+            TotalWeightG = g.Sum(s => s.TotalWeightAccumulatedGrams),
+        })
+        .ToListAsync();
+
+    var goldActive = await db.GoldSavingsSchemes
+        .Where(s => s.Status == GoldSchemeStatus.Active)
+        .GroupBy(_ => 1)
+        .Select(g => new
+        {
+            ActiveSchemes   = g.Count(),
+            MonthlyCommitted = g.Sum(s => s.MonthlyAmount),
+        })
+        .FirstOrDefaultAsync();
+
+    return Results.Ok(new
+    {
+        WindowDays      = days,
+        TotalUsers      = totalUsers,
+        NewUsers        = newUsers,
+        ByAuthProvider  = byProvider,
+        Loyalty = new
+        {
+            TierDistribution = tierDist,
+            Summary          = loyaltySummary ?? new { TotalAccounts = 0, TotalPointsIssued = 0, TotalPointsOutstanding = 0 },
+        },
+        GoldScheme = new
+        {
+            ByStatus       = goldStats,
+            ActiveSummary  = goldActive ?? new { ActiveSchemes = 0, MonthlyCommitted = 0m },
+        },
+        AsOf = DateTime.UtcNow,
+    });
+})
+.RequireAuthorization();
+
+/* ════════════════════════════════════════════════════════════════════════════
    MOD-15 — Loyalty & Gold Savings Scheme endpoints
    ════════════════════════════════════════════════════════════════════════════ */
 

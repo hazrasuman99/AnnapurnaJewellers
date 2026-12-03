@@ -2480,6 +2480,101 @@ app.MapPost("/api/coupons/validate", async (
 })
 .RequireAuthorization();
 
+/* ════════════════════════════════════════════════════════════════════════════
+   MOD-18 — Admin Dashboard: Order & Revenue Analytics
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── GET /api/admin/dashboard/orders  —  revenue + order KPIs ─────────────
+app.MapGet("/api/admin/dashboard/orders", async (
+    OrderDbContext db,
+    int days = 30) =>
+{
+    var since = DateTime.UtcNow.AddDays(-days);
+
+    // Overall totals for window
+    var window = await db.Orders
+        .Where(o => o.CreatedAt >= since)
+        .GroupBy(_ => 1)
+        .Select(g => new
+        {
+            TotalOrders   = g.Count(),
+            TotalRevenue  = g.Sum(o => o.TotalAmount),
+            TotalTax      = g.Sum(o => o.TaxAmount),
+            AvgOrderValue = g.Average(o => o.TotalAmount),
+        })
+        .FirstOrDefaultAsync();
+
+    // Status breakdown
+    var byStatus = await db.Orders
+        .Where(o => o.CreatedAt >= since)
+        .GroupBy(o => o.Status)
+        .Select(g => new { Status = g.Key.ToString(), Count = g.Count(), Revenue = g.Sum(o => o.TotalAmount) })
+        .ToListAsync();
+
+    // Daily revenue trend
+    var dailyTrend = await db.Orders
+        .Where(o => o.CreatedAt >= since &&
+                    o.Status != OrderStatus.Cancelled &&
+                    o.Status != OrderStatus.ReturnApproved)
+        .GroupBy(o => o.CreatedAt.Date)
+        .Select(g => new { Date = g.Key, Revenue = g.Sum(o => o.TotalAmount), Orders = g.Count() })
+        .OrderBy(x => x.Date)
+        .ToListAsync();
+
+    // Top payment methods
+    var byPayment = await db.Orders
+        .Where(o => o.CreatedAt >= since)
+        .GroupBy(o => o.PaymentMethod)
+        .Select(g => new { Method = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    // Coupon usage in window
+    var couponUsed = await db.CouponUsages
+        .Where(c => c.UsedAt >= since)
+        .GroupBy(_ => 1)
+        .Select(g => new { Uses = g.Count(), TotalDiscount = g.Sum(c => c.DiscountApplied) })
+        .FirstOrDefaultAsync();
+
+    return Results.Ok(new
+    {
+        WindowDays    = days,
+        Summary       = window ?? new { TotalOrders = 0, TotalRevenue = 0m, TotalTax = 0m, AvgOrderValue = 0m },
+        ByStatus      = byStatus,
+        DailyTrend    = dailyTrend,
+        ByPayment     = byPayment,
+        CouponSummary = couponUsed ?? new { Uses = 0, TotalDiscount = 0m },
+    });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/dashboard/orders/today  —  live today snapshot ─────────
+app.MapGet("/api/admin/dashboard/orders/today", async (OrderDbContext db) =>
+{
+    var today = DateTime.UtcNow.Date;
+
+    var pending = await db.Orders
+        .CountAsync(o => o.Status == OrderStatus.Pending || o.Status == OrderStatus.PaymentPending);
+
+    var todayStats = await db.Orders
+        .Where(o => o.CreatedAt >= today)
+        .GroupBy(_ => 1)
+        .Select(g => new
+        {
+            NewOrders   = g.Count(),
+            Revenue     = g.Sum(o => o.TotalAmount),
+            Cancelled   = g.Count(o => o.Status == OrderStatus.Cancelled),
+        })
+        .FirstOrDefaultAsync();
+
+    return Results.Ok(new
+    {
+        PendingOrders  = pending,
+        Today          = todayStats ?? new { NewOrders = 0, Revenue = 0m, Cancelled = 0 },
+        AsOf           = DateTime.UtcNow,
+    });
+})
+.RequireAuthorization();
+
 app.Run();
 
 // ── Coupon evaluation helper (shared by validate + checkout) ─────────────────
