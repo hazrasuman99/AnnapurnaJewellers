@@ -32,4 +32,10 @@ public interface IOrderEmailService
 
     /// <summary>Refund has been initiated.</summary>
     Task SendRefundInitiatedAsync(Order order, string customerEmail, string customerName);
+
+    /// <summary>MOD-11: Refund has been completed by payment gateway.</summary>
+    Task SendRefundCompletedAsync(Order order, string customerEmail, string customerName);
+
+    /// <summary>MOD-11: Return request approved — pickup instructions.</summary>
+    Task SendReturnApprovedAsync(Order order, string customerEmail, string customerName);
 }

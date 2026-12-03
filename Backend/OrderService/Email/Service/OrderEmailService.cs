@@ -228,6 +228,61 @@ public class OrderEmailService : IOrderEmailService
         return SendAsync(to, subject, body);
     }
 
+    // ── MOD-11: Return & Refund emails ──────────────────────────────────────────
+
+    public Task SendReturnApprovedAsync(Order order, string to, string name)
+    {
+        var subject = $"Return Approved — {order.OrderNumber} | {SHOP_NAME}";
+
+        var approvalNote = string.IsNullOrWhiteSpace(order.ReturnApprovalNote)
+            ? ""
+            : $"""
+              <div style="background:#fffbf0;border-left:4px solid {BRAND_COLOUR};padding:14px 18px;margin:20px 0;border-radius:0 6px 6px 0;">
+                <strong>Instructions from our team:</strong><br/>{Esc(order.ReturnApprovalNote)}
+              </div>
+              """;
+
+        var body = Layout(name, subject,
+            $"""
+            <p style="font-size:16px;color:#333;">Your return has been approved ✅</p>
+            <p>We have approved the return for order <strong>{Esc(order.OrderNumber)}</strong>.</p>
+            {approvalNote}
+            <p>Our logistics partner will contact you to arrange a pickup within <strong>2–3 business days</strong>.</p>
+            <p>Once we receive and inspect the item, your refund will be processed within <strong>5–7 business days</strong>.</p>
+            {ContactFooter()}
+            """);
+
+        return SendAsync(to, subject, body);
+    }
+
+    public Task SendRefundCompletedAsync(Order order, string to, string name)
+    {
+        var refundAmt = order.RefundAmount.HasValue
+            ? Fmt(order.RefundAmount.Value)
+            : Fmt(order.TotalAmount);
+
+        var subject = $"Refund Completed — {order.OrderNumber} | {SHOP_NAME}";
+
+        var txnLine = string.IsNullOrWhiteSpace(order.RefundTransactionId)
+            ? ""
+            : $"<p style=\"font-size:13px;color:#888;\">Transaction Reference: {Esc(order.RefundTransactionId)}</p>";
+
+        var body = Layout(name, subject,
+            $"""
+            <p style="font-size:16px;color:#333;">Your refund has been completed ✅</p>
+            <p>A refund of <strong>{refundAmt}</strong> for order <strong>{Esc(order.OrderNumber)}</strong>
+               has been successfully credited to your original payment method.</p>
+            {txnLine}
+            <div style="background:#fffbf0;border-left:4px solid {BRAND_COLOUR};padding:14px 18px;margin:20px 0;border-radius:0 6px 6px 0;">
+              If you haven't received the refund within 2 business days, please contact your bank
+              with the transaction reference above, or reach out to us.
+            </div>
+            {ContactFooter()}
+            """);
+
+        return SendAsync(to, subject, body);
+    }
+
     // ── Shared HTML helpers ─────────────────────────────────────────────────────
 
     private static string Esc(string? s) =>

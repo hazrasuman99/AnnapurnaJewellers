@@ -1902,10 +1902,424 @@ app.MapGet("/api/admin/orders/{orderId:guid}/history", async (
 .WithTags("Admin")
 .WithSummary("MOD-10: Admin gets full order status history");
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-11: Returns & Refunds — full lifecycle
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ── ADMIN: List pending return requests ─────────────────────────────────────
+app.MapGet("/api/admin/orders/returns", async (
+    OrderDbContext db,
+    ClaimsPrincipal user,
+    string? status = "ReturnRequested") =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    // Parse requested filter status (default = ReturnRequested)
+    var filterStatuses = status?.ToLower() switch
+    {
+        "all"      => new[] { OrderStatus.ReturnRequested, OrderStatus.ReturnApproved, OrderStatus.ReturnPicked, OrderStatus.RefundInitiated },
+        "approved" => new[] { OrderStatus.ReturnApproved },
+        "picked"   => new[] { OrderStatus.ReturnPicked },
+        "refund"   => new[] { OrderStatus.RefundInitiated },
+        _          => new[] { OrderStatus.ReturnRequested }
+    };
+
+    var returns = await db.Orders
+        .Where(o => filterStatuses.Contains(o.Status))
+        .OrderByDescending(o => o.ReturnRequestedAt)
+        .Select(o => new
+        {
+            o.Id,
+            o.OrderNumber,
+            o.CustomerName,
+            o.CustomerEmail,
+            o.TotalAmount,
+            status           = o.Status.ToString(),
+            returnReason     = o.ReturnReason,
+            returnRequestedAt= o.ReturnRequestedAt,
+            returnApprovedAt = o.ReturnApprovedAt,
+            returnPickedAt   = o.ReturnPickedAt,
+            refundAmount     = o.RefundAmount,
+            refundInitiatedAt= o.RefundInitiatedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(returns);
+})
+.RequireAuthorization(p => p.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-11: List orders in return/refund workflow");
+
+// ── CUSTOMER: View return status ─────────────────────────────────────────────
+app.MapGet("/api/orders/{orderId:guid}/return", async (
+    Guid orderId,
+    ClaimsPrincipal user,
+    OrderDbContext db) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var order = await db.Orders
+        .Where(o => o.Id == orderId && o.UserId == userId)
+        .Select(o => new
+        {
+            o.Id,
+            o.OrderNumber,
+            status            = o.Status.ToString(),
+            o.ReturnReason,
+            o.ReturnRequestedAt,
+            o.ReturnApprovedAt,
+            o.ReturnApprovalNote,
+            o.ReturnCourierName,
+            o.ReturnTrackingId,
+            o.ReturnPickedAt,
+            o.RefundAmount,
+            o.RefundInitiatedAt,
+            o.RefundCompletedAt
+        })
+        .FirstOrDefaultAsync();
+
+    if (order == null)
+        return Results.NotFound();
+
+    var returnStatuses = new[]
+    {
+        OrderStatus.ReturnRequested, OrderStatus.ReturnApproved,
+        OrderStatus.ReturnPicked, OrderStatus.RefundInitiated, OrderStatus.Refunded
+    };
+    var statusEnum = Enum.Parse<OrderStatus>(order.status);
+    if (!returnStatuses.Contains(statusEnum))
+        return Results.BadRequest(new { error = "No return has been requested for this order." });
+
+    return Results.Ok(order);
+})
+.RequireAuthorization()
+.WithTags("Orders")
+.WithSummary("MOD-11: Customer views return/refund status");
+
+// ── ADMIN: Approve return ────────────────────────────────────────────────────
+app.MapPost("/api/admin/orders/{orderId:guid}/return/approve", async (
+    Guid orderId,
+    ApproveReturnRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IOrderEmailService emailService) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.ReturnRequested)
+        return Results.BadRequest(new { error = "INVALID_STATUS",
+            message = $"Order is in '{order.Status}' status. Only ReturnRequested orders can be approved." });
+
+    var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? "admin";
+    var now        = DateTime.UtcNow;
+    var oldStatus  = order.Status;
+
+    order.Status              = OrderStatus.ReturnApproved;
+    order.ReturnApprovedAt    = now;
+    order.ReturnApprovalNote  = req.Note?.Trim();
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.ReturnApproved,
+        ChangedBy  = adminEmail,
+        Note       = req.Note ?? "Return approved",
+        ChangedAt  = now
+    });
+
+    await db.SaveChangesAsync();
+
+    _ = emailService.SendReturnApprovedAsync(order, order.CustomerEmail, order.CustomerName);
+
+    return Results.Ok(new
+    {
+        message      = "Return approved. Customer has been notified.",
+        orderId      = order.Id,
+        orderNumber  = order.OrderNumber,
+        status       = order.Status.ToString(),
+        approvalNote = order.ReturnApprovalNote
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-11: Admin approves return request");
+
+// ── ADMIN: Reject return ─────────────────────────────────────────────────────
+app.MapPost("/api/admin/orders/{orderId:guid}/return/reject", async (
+    Guid orderId,
+    RejectReturnRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    if (string.IsNullOrWhiteSpace(req.Reason))
+        return Results.BadRequest(new { error = "A reason is required when rejecting a return." });
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.ReturnRequested)
+        return Results.BadRequest(new { error = "INVALID_STATUS",
+            message = $"Order is in '{order.Status}' status. Only ReturnRequested orders can be rejected." });
+
+    var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? "admin";
+    var now        = DateTime.UtcNow;
+    var oldStatus  = order.Status;
+
+    // Revert to Delivered — customer keeps the item
+    order.Status           = OrderStatus.Delivered;
+    order.ReturnReason     = null;
+    order.ReturnRequestedAt= null;
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.Delivered,
+        ChangedBy  = adminEmail,
+        Note       = $"Return rejected: {req.Reason}",
+        ChangedAt  = now
+    });
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        message     = "Return rejected. Order reverted to Delivered.",
+        orderId     = order.Id,
+        orderNumber = order.OrderNumber,
+        status      = order.Status.ToString()
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-11: Admin rejects return request — reverts order to Delivered");
+
+// ── ADMIN: Confirm return pickup ──────────────────────────────────────────────
+app.MapPost("/api/admin/orders/{orderId:guid}/return/pickup-confirmed", async (
+    Guid orderId,
+    ReturnPickupRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.ReturnApproved)
+        return Results.BadRequest(new { error = "INVALID_STATUS",
+            message = $"Order is in '{order.Status}' status. Only ReturnApproved orders can be marked as picked up." });
+
+    var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? "admin";
+    var now        = DateTime.UtcNow;
+    var oldStatus  = order.Status;
+
+    order.Status              = OrderStatus.ReturnPicked;
+    order.ReturnPickedAt      = now;
+    order.ReturnCourierName   = req.CourierName?.Trim();
+    order.ReturnTrackingId    = req.TrackingId?.Trim();
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.ReturnPicked,
+        ChangedBy  = adminEmail,
+        Note       = string.IsNullOrEmpty(req.TrackingId)
+                        ? "Return picked up by courier"
+                        : $"Picked up by {req.CourierName}, AWB: {req.TrackingId}",
+        ChangedAt  = now
+    });
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        message           = "Return pickup confirmed. Initiate refund once item is inspected.",
+        orderId           = order.Id,
+        orderNumber       = order.OrderNumber,
+        status            = order.Status.ToString(),
+        returnCourierName = order.ReturnCourierName,
+        returnTrackingId  = order.ReturnTrackingId,
+        returnPickedAt    = order.ReturnPickedAt
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-11: Admin confirms return has been picked up by courier");
+
+// ── ADMIN: Initiate refund ────────────────────────────────────────────────────
+// Replaces the older stub at POST /api/admin/orders/{orderId:guid}/refund
+app.MapPost("/api/admin/orders/{orderId:guid}/refund/initiate", async (
+    Guid orderId,
+    InitiateRefundRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IOrderEmailService emailService) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    // Refund can be initiated from ReturnPicked (standard) or Cancelled (payment reversal)
+    var refundableStatuses = new[]
+    {
+        OrderStatus.ReturnPicked,
+        OrderStatus.Cancelled
+    };
+    if (!refundableStatuses.Contains(order.Status))
+        return Results.BadRequest(new { error = "INVALID_STATUS",
+            message = $"Refunds can only be initiated from ReturnPicked or Cancelled orders. Current status: {order.Status}." });
+
+    // Validate refund amount
+    var refundAmount = req.Amount ?? order.TotalAmount;
+    if (refundAmount <= 0 || refundAmount > order.TotalAmount)
+        return Results.BadRequest(new { error = "INVALID_AMOUNT",
+            message = $"Refund amount must be between ₹1 and ₹{order.TotalAmount}." });
+
+    var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? "admin";
+    var now        = DateTime.UtcNow;
+    var oldStatus  = order.Status;
+
+    order.Status              = OrderStatus.RefundInitiated;
+    order.RefundAmount        = refundAmount;
+    order.RefundInitiatedAt   = now;
+    order.RefundNote          = req.Note?.Trim();
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.RefundInitiated,
+        ChangedBy  = adminEmail,
+        Note       = $"Refund of ₹{refundAmount} initiated. {req.Note}".TrimEnd(),
+        ChangedAt  = now
+    });
+
+    // Audit record
+    db.RefundAudits.Add(new RefundAudit
+    {
+        Id        = Guid.NewGuid(),
+        OrderId   = order.Id,
+        Reason    = req.Note ?? "Return refund",
+        Notes     = $"Amount: ₹{refundAmount}",
+        ActionBy  = adminEmail,
+        CreatedAt = now
+    });
+
+    await db.SaveChangesAsync();
+
+    // Notify customer
+    _ = emailService.SendRefundInitiatedAsync(order, order.CustomerEmail, order.CustomerName);
+
+    return Results.Ok(new
+    {
+        message          = "Refund initiated successfully.",
+        orderId          = order.Id,
+        orderNumber      = order.OrderNumber,
+        status           = order.Status.ToString(),
+        refundAmount     = order.RefundAmount,
+        refundInitiatedAt= order.RefundInitiatedAt
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-11: Admin initiates refund (post return pickup or cancellation)");
+
+// ── ADMIN: Complete refund (gateway callback or manual confirmation) ──────────
+app.MapPost("/api/admin/orders/{orderId:guid}/refund/complete", async (
+    Guid orderId,
+    CompleteRefundRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IOrderEmailService emailService) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var order = await db.Orders.FindAsync(orderId);
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.RefundInitiated)
+        return Results.BadRequest(new { error = "INVALID_STATUS",
+            message = $"Order is in '{order.Status}' status. Only RefundInitiated orders can be completed." });
+
+    var adminEmail = user.FindFirstValue(ClaimTypes.Email) ?? "admin";
+    var now        = DateTime.UtcNow;
+    var oldStatus  = order.Status;
+
+    order.Status                = OrderStatus.Refunded;
+    order.RefundCompletedAt     = now;
+    order.RefundTransactionId   = req.TransactionId?.Trim();
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.Refunded,
+        ChangedBy  = adminEmail,
+        Note       = string.IsNullOrEmpty(req.TransactionId)
+                        ? $"Refund of ₹{order.RefundAmount} completed"
+                        : $"Refund of ₹{order.RefundAmount} completed. TxnID: {req.TransactionId}",
+        ChangedAt  = now
+    });
+
+    await db.SaveChangesAsync();
+
+    // Notify customer
+    _ = emailService.SendRefundCompletedAsync(order, order.CustomerEmail, order.CustomerName);
+
+    return Results.Ok(new
+    {
+        message             = "Refund marked as completed.",
+        orderId             = order.Id,
+        orderNumber         = order.OrderNumber,
+        status              = order.Status.ToString(),
+        refundAmount        = order.RefundAmount,
+        refundTransactionId = order.RefundTransactionId,
+        refundCompletedAt   = order.RefundCompletedAt
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-11: Admin marks refund as completed (gateway confirmed)");
+
 app.Run();
 
 record CancelOrderRequest(string? Reason);
 record ReturnOrderRequest(string? Reason);
+
+// MOD-11 request records
+record ApproveReturnRequest(string? Note);
+record RejectReturnRequest(string Reason);
+record ReturnPickupRequest(string? CourierName, string? TrackingId);
+record InitiateRefundRequest(decimal? Amount, string? Note);
+record CompleteRefundRequest(string? TransactionId);
 record UpdateShippingRequest(
     string CourierName,
     string TrackingId,

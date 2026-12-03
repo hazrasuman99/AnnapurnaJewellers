@@ -69,6 +69,44 @@ namespace OrderService.Migrations
                     b.Property<string>("TrackingUrl")
                         .HasColumnType("text");
 
+                    // MOD-11: Return tracking
+                    b.Property<DateTime?>("ReturnRequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReturnReason")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ReturnApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReturnApprovalNote")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReturnCourierName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReturnTrackingId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ReturnPickedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    // MOD-11: Refund tracking
+                    b.Property<decimal?>("RefundAmount")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime?>("RefundInitiatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RefundTransactionId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("RefundCompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RefundNote")
+                        .HasColumnType("text");
+
                     b.Property<string>("OrderNumber")
                         .IsRequired()
                         .HasMaxLength(30)

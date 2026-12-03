@@ -75,6 +75,44 @@ public class Order
     /// <summary>When the cancellation or return request was made.</summary>
     public DateTime? CancelledAt { get; set; }
 
+    // ── Return tracking (MOD-11) ─────────────────────────────────────────────
+    /// <summary>When the customer submitted the return request.</summary>
+    public DateTime? ReturnRequestedAt { get; set; }
+
+    /// <summary>Reason for the return (from customer).</summary>
+    public string? ReturnReason { get; set; }
+
+    /// <summary>When admin approved the return.</summary>
+    public DateTime? ReturnApprovedAt { get; set; }
+
+    /// <summary>Admin note given to the customer on approval (pickup instructions etc.).</summary>
+    public string? ReturnApprovalNote { get; set; }
+
+    /// <summary>Courier name used for return pickup.</summary>
+    public string? ReturnCourierName { get; set; }
+
+    /// <summary>AWB / tracking ID for the return shipment.</summary>
+    public string? ReturnTrackingId { get; set; }
+
+    /// <summary>When the return courier confirmed pickup.</summary>
+    public DateTime? ReturnPickedAt { get; set; }
+
+    // ── Refund tracking (MOD-11) ─────────────────────────────────────────────
+    /// <summary>Refund amount decided by admin (may be partial).</summary>
+    public decimal? RefundAmount { get; set; }
+
+    /// <summary>When the refund was initiated via payment gateway.</summary>
+    public DateTime? RefundInitiatedAt { get; set; }
+
+    /// <summary>Gateway transaction / reference ID for the refund.</summary>
+    public string? RefundTransactionId { get; set; }
+
+    /// <summary>When the gateway confirmed the refund was settled.</summary>
+    public DateTime? RefundCompletedAt { get; set; }
+
+    /// <summary>Admin note attached to the refund (reason, partial notes etc.).</summary>
+    public string? RefundNote { get; set; }
+
     // Navigation
     public ICollection<OrderItem> Items { get; set; } = new List<OrderItem>();
     public ICollection<OrderAdminNote> AdminNotes { get; set; } = new List<OrderAdminNote>();
