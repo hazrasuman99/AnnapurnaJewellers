@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
+import { useCart } from "../cart/contexts/CartContext";
 import ContactModal from "../components/ContactModal";
 import StoreLocationModal from "../components/StoreLocationModal";
 
@@ -34,6 +35,7 @@ function getGreeting(name?: string) {
 
 export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
   const { isAuthenticated, user, logout } = useAuth();
+  const { totalItems } = useCart();
 
   const [showContact, setShowContact] = useState(false);
   const [showStore, setShowStore] = useState(false);
@@ -97,8 +99,13 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
               </button>
 
               {/* ✅ Cart Link */}
-              <Link to="/cart" className={linkClass}>
+              <Link to="/cart" className={`${linkClass} relative`}>
                 Cart
+                {totalItems > 0 && (
+                  <span className="absolute -top-2 -right-3 flex h-4 w-4 items-center justify-center rounded-full bg-[color:var(--accent)] text-[10px] font-bold text-white">
+                    {totalItems > 9 ? "9+" : totalItems}
+                  </span>
+                )}
               </Link>
             </div>
 
@@ -164,9 +171,14 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
                         {/* ✅ Cart in dropdown */}
                         <Link
                           to="/cart"
-                          className="block px-4 py-2 hover:bg-gray-100"
+                          className="flex items-center justify-between px-4 py-2 hover:bg-gray-100"
                         >
-                          Cart
+                          <span>Cart</span>
+                          {totalItems > 0 && (
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--accent)] text-[10px] font-bold text-white">
+                              {totalItems > 9 ? "9+" : totalItems}
+                            </span>
+                          )}
                         </Link>
                       </>
                     )}
