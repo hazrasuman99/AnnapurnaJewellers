@@ -709,13 +709,24 @@ app.MapGet("/api/orders/{orderId:guid}", async (
             totalAmount = o.TotalAmount,
             createdAt = o.CreatedAt,
             paymentExpiresAt = o.PaymentExpiresAt,   // 🆕 REQUIRED
+            subTotal = o.SubTotal,
+            taxAmount = o.TaxAmount,
+            discountAmount = o.DiscountAmount,
             items = o.Items.Select(i => new
             {
+                productId = i.ProductId,
                 productName = i.ProductName,
+                jewelleryType = i.JewelleryType,
+                metalType = i.MetalType,
+                metalWeight = i.MetalWeight,
+                metalRate = i.MetalRate,
+                makingCharge = i.MakingCharge,
+                hsnCode = i.HsnCode,
                 quantity = i.Quantity,
                 itemTotal = i.ItemTotal
             }),
-            shippingAddress = o.ShippingAddress
+            shippingAddress = o.ShippingAddress,
+            billingAddress = o.BillingAddress
         })
         .FirstOrDefaultAsync();
 

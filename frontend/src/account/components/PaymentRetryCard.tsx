@@ -1,71 +1,72 @@
 import { useEffect, useState } from "react";
-import api from "../../utils/axios";
+import { useNavigate } from "react-router-dom";
 
 type Props = {
   orderId: string;
-  createdAt: string;
   amount: number;
+  paymentExpiresAt: string; // ISO string from backend
 };
 
-export default function PaymentRetryCard({
-  orderId,
-  createdAt,
-  amount,
-}: Props) {
-  const [remainingMs, setRemainingMs] = useState(0);
+export default function PaymentRetryCard({ orderId, amount, paymentExpiresAt }: Props) {
+  const navigate = useNavigate();
+  const [remainingMs, setRemainingMs] = useState(() =>
+    Math.max(0, new Date(paymentExpiresAt).getTime() - Date.now())
+  );
 
   useEffect(() => {
-    const expiry = new Date(createdAt).getTime() + 5 * 60 * 1000;
-
+    if (remainingMs <= 0) return;
     const timer = setInterval(() => {
-      const diff = expiry - Date.now();
+      const diff = new Date(paymentExpiresAt).getTime() - Date.now();
       setRemainingMs(diff > 0 ? diff : 0);
     }, 1000);
-
     return () => clearInterval(timer);
-  }, [createdAt]);
+  }, [paymentExpiresAt]);
 
   const expired = remainingMs <= 0;
-
   const minutes = Math.floor(remainingMs / 60000);
   const seconds = Math.floor((remainingMs % 60000) / 1000);
 
-  const handleRetry = async () => {
-    const res = await api.post("/payments/retry", {
-      orderId,
-      amount,
-    });
-
-    if (res.data?.redirectUrl) {
-      window.location.href = res.data.redirectUrl;
-    }
+  const handleRetry = () => {
+    // Navigate to checkout with this order pre-loaded for retry
+    navigate(`/checkout?retryOrderId=${orderId}&amount=${amount}`);
   };
 
   return (
-    <div className="rounded-lg border border-amber-300 bg-amber-50 p-5 space-y-3">
-      <p className="text-sm font-medium text-amber-800">Payment incomplete</p>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="text-amber-600">⏳</span>
+        <p className="text-sm font-semibold text-amber-900">Payment incomplete</p>
+      </div>
 
       {!expired ? (
         <>
-          <p className="text-sm text-amber-700">
+          <p className="text-sm text-amber-800">
             Complete payment within{" "}
-            <strong>
+            <span className="font-bold tabular-nums">
               {minutes}:{seconds.toString().padStart(2, "0")}
-            </strong>{" "}
-            to confirm your order.
+            </span>{" "}
+            to confirm your order. After this, you'll need to place a new order.
           </p>
 
           <button
             onClick={handleRetry}
-            className="rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
+            className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 transition-colors"
           >
-            Retry Payment
+            Complete Payment · ₹{amount.toLocaleString("en-IN")}
           </button>
         </>
       ) : (
-        <p className="text-sm text-amber-700">
-          Payment window expired. Please place the order again.
-        </p>
+        <div>
+          <p className="text-sm text-amber-800 mb-3">
+            Payment window has expired. Please place a new order.
+          </p>
+          <button
+            onClick={() => navigate("/products")}
+            className="rounded-lg border border-amber-400 px-4 py-2 text-sm font-medium text-amber-800 hover:bg-amber-100 transition-colors"
+          >
+            Browse Products
+          </button>
+        </div>
       )}
     </div>
   );
