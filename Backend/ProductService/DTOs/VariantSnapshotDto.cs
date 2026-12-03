@@ -8,9 +8,18 @@
         public string MetalType { get; set; } = null!;
         public string JewelleryType { get; set; } = null!;
         public decimal WeightInGrams { get; set; }
-        // ✅ REQUIRED FOR ORDER SNAPSHOT
+
+        // ✅ Pricing snapshot fields
+        public decimal MetalRate { get; set; }
+        public decimal MakingCharge { get; set; }
+
+        // ✅ Tax codes
         public string? HsnCode { get; set; }
         public string? SacCode { get; set; }
+
+        // ✅ Business rules
+        public int PurchaseIntent { get; set; }
+
         public decimal FinalPrice { get; set; }
     }
 }

@@ -1,0 +1,83 @@
+type CollectionItem = {
+  title: string;
+  subtitle: string;
+  image: string;
+};
+
+const collections: CollectionItem[] = [
+  {
+    title: "Gold Rings",
+    subtitle: "Symbols of love & commitment",
+    image: "/collections/rings.jpg",
+  },
+  {
+    title: "Bridal Jewellery",
+    subtitle: "Crafted for your big day",
+    image: "/collections/bridal.jpg",
+  },
+  {
+    title: "Silver Ornaments",
+    subtitle: "Elegant everyday classics",
+    image: "/collections/silver.jpg",
+  },
+  {
+    title: "Daily Wear",
+    subtitle: "Graceful designs for every day",
+    image: "/collections/dailywear.jpg",
+  },
+];
+
+const FeaturedCollections = () => {
+  return (
+    <section className="bg-[color:var(--bg-secondary)] py-16">
+      <div className="max-w-7xl mx-auto px-6">
+        {/* Section Header */}
+        <div className="text-center mb-12">
+          <h2 className="text-3xl md:text-4xl font-bold text-gray-800 mb-3">
+            Explore Our Collections
+          </h2>
+          <p className="text-gray-600 max-w-xl mx-auto">
+            Handpicked designs to suit every occasion, crafted with purity and
+            care.
+          </p>
+        </div>
+
+        {/* Collection Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+          {collections.map((item, index) => (
+            <div
+              key={index}
+              className="
+                relative group cursor-pointer
+                rounded-2xl overflow-hidden
+                transition-all duration-500
+                hover:shadow-xl
+              "
+            >
+              {/* Image */}
+              <div
+                className="absolute inset-0 bg-cover bg-center transition-transform duration-[3000ms] group-hover:scale-110"
+                style={{ backgroundImage: `url('${item.image}')` }}
+              />
+
+              {/* Overlay */}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent" />
+
+              {/* Text */}
+              <div className="relative z-10 bottom-0 left-0 right-0 p-6 text-white flex flex-col justify-end min-h-[280px]">
+                <h3 className="text-2xl font-semibold mb-1">{item.title}</h3>
+                <p className="text-sm text-gray-200">{item.subtitle}</p>
+
+                <span className="inline-block mt-4 text-sm font-medium text-yellow-300 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                  Explore →
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};
+
+export default FeaturedCollections;

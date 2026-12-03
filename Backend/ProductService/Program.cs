@@ -216,15 +216,23 @@ app.MapGet("/api/internal/variants/{variantId:guid}", async (
 ) =>
 {
     var variant = await db.ProductVariants
-    .Include(v => v.Product)
-        .ThenInclude(p => p.Category)
-    .Include(v => v.MetalPurity)
-        .ThenInclude(mp => mp.Metal)
-    .FirstOrDefaultAsync(v => v.Id == variantId);
-
+        .Include(v => v.Product)
+            .ThenInclude(p => p.Category)
+        .Include(v => v.MetalPurity)
+            .ThenInclude(mp => mp.Metal)
+        .FirstOrDefaultAsync(v => v.Id == variantId);
 
     if (variant == null)
         return Results.NotFound();
+
+    // Fetch current market rate for this metal purity
+    var marketRate = await db.MarketRates
+        .Where(mr => mr.MetalPurityId == variant.MetalPurityId)
+        .OrderByDescending(mr => mr.UpdatedAt)
+        .FirstOrDefaultAsync();
+
+    var metalRatePerGram = marketRate?.PricePerGram ?? 0m;
+    var makingCharge = variant.MakingChargePerGram * variant.WeightInGrams;
 
     return Results.Ok(new VariantSnapshotDto
     {
@@ -234,6 +242,11 @@ app.MapGet("/api/internal/variants/{variantId:guid}", async (
         MetalType = variant.MetalPurity.Metal.Name,
         JewelleryType = variant.Product.Category.Name,
         WeightInGrams = variant.WeightInGrams,
+        MetalRate = metalRatePerGram,
+        MakingCharge = makingCharge,
+        HsnCode = variant.Product.HsnCode,
+        SacCode = variant.Product.SacCode,
+        PurchaseIntent = (int)variant.PurchaseIntent,
         FinalPrice = variant.FinalPrice
     });
 });
