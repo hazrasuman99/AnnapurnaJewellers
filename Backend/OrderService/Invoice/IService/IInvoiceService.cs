@@ -2,6 +2,6 @@
 {
     public interface IInvoiceService
     {
-        byte[] GenerateInvoicePdf(Guid orderId);
+        Task<byte[]> GenerateInvoicePdfAsync(Guid orderId);
     }
 }

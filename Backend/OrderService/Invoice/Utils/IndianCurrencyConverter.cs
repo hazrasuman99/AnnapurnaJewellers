@@ -19,9 +19,10 @@ public static class IndianCurrencyConverter
     public static string ToWords(decimal amount)
     {
         var rupees = (long)Math.Floor(amount);
-        var paise = (int)((amount - rupees) * 100);
+        var paise = (int)Math.Round((amount - rupees) * 100);
 
-        var words = ConvertRupees(rupees) + " Rupees";
+        var rupeesWords = rupees == 0 ? "Zero" : ConvertRupees(rupees);
+        var words = rupeesWords + " Rupees";
 
         if (paise > 0)
             words += $" and {ConvertRupees(paise)} Paise";
@@ -32,23 +33,47 @@ public static class IndianCurrencyConverter
     private static string ConvertRupees(long number)
     {
         if (number == 0)
-            return "Zero";
+            return "";   // empty string; callers trim before concatenating
 
         if (number < 20)
             return Units[number];
 
         if (number < 100)
-            return Tens[number / 10] + " " + Units[number % 10];
+        {
+            var tens = Tens[number / 10];
+            var unit = Units[number % 10];
+            return unit.Length > 0 ? $"{tens} {unit}" : tens;
+        }
 
         if (number < 1000)
-            return Units[number / 100] + " Hundred " + ConvertRupees(number % 100);
+        {
+            var rest = ConvertRupees(number % 100);
+            return rest.Length > 0
+                ? $"{Units[number / 100]} Hundred {rest}"
+                : $"{Units[number / 100]} Hundred";
+        }
 
         if (number < 100000)
-            return ConvertRupees(number / 1000) + " Thousand " + ConvertRupees(number % 1000);
+        {
+            var rest = ConvertRupees(number % 1000);
+            return rest.Length > 0
+                ? $"{ConvertRupees(number / 1000)} Thousand {rest}"
+                : $"{ConvertRupees(number / 1000)} Thousand";
+        }
 
         if (number < 10000000)
-            return ConvertRupees(number / 100000) + " Lakh " + ConvertRupees(number % 100000);
+        {
+            var rest = ConvertRupees(number % 100000);
+            return rest.Length > 0
+                ? $"{ConvertRupees(number / 100000)} Lakh {rest}"
+                : $"{ConvertRupees(number / 100000)} Lakh";
+        }
 
-        return ConvertRupees(number / 10000000) + " Crore " + ConvertRupees(number % 10000000);
+        {
+            var rest = ConvertRupees(number % 10000000);
+            return rest.Length > 0
+                ? $"{ConvertRupees(number / 10000000)} Crore {rest}"
+                : $"{ConvertRupees(number / 10000000)} Crore";
+        }
     }
 }

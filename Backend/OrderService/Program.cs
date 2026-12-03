@@ -283,27 +283,22 @@ app.MapPost("/api/admin/orders/{orderId:guid}/refund", async (
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
 /* ----------------------------------------------------------
-   GET: Invoice (PDF placeholder)
+   GET: Invoice PDF (admin — no status restriction)
 ---------------------------------------------------------- */
 app.MapGet("/api/admin/orders/{orderId:guid}/invoice", async (
     Guid orderId,
-    OrderDbContext db
+    IInvoiceService invoiceService
 ) =>
 {
-    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId);
-    if (order == null)
-        return Results.NotFound();
-
-    // Placeholder until IInvoiceService is wired
-    var bytes = Encoding.UTF8.GetBytes(
-        $"Invoice for Order {order.OrderNumber}"
-    );
-
-    return Results.File(
-        bytes,
-        "application/pdf",
-        $"Invoice-{order.OrderNumber}.pdf"
-    );
+    try
+    {
+        var pdf = await invoiceService.GenerateInvoicePdfAsync(orderId);
+        return Results.File(pdf, "application/pdf", $"Invoice-{orderId}.pdf");
+    }
+    catch (InvalidOperationException ex) when (ex.Message == "Order not found")
+    {
+        return Results.NotFound(new { error = "Order not found" });
+    }
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
@@ -592,16 +587,41 @@ app.MapPost("/api/orders", async (
 
 app.MapGet("/api/orders/{orderId}/invoice", async (
     Guid orderId,
+    ClaimsPrincipal user,
+    OrderDbContext db,
     IInvoiceService invoiceService
 ) =>
 {
-    var pdf = invoiceService.GenerateInvoicePdf(orderId);
+    // Find the order and verify it belongs to the requesting user
+    var userId = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+    var order = await db.Orders.AsNoTracking()
+        .FirstOrDefaultAsync(o => o.Id == orderId);
 
-    return Results.File(
-        pdf,
-        "application/pdf",
-        $"Invoice-{orderId}.pdf"
-    );
+    if (order == null)
+        return Results.NotFound(new { error = "Order not found" });
+
+    if (order.UserId.ToString() != userId)
+        return Results.Forbid();
+
+    // Only allow invoice download for completed/shipped/delivered orders
+    var allowedStatuses = new[]
+    {
+        OrderStatus.Paid, OrderStatus.Processing,
+        OrderStatus.Shipped, OrderStatus.Delivered, OrderStatus.InTransit
+    };
+
+    if (!allowedStatuses.Contains(order.Status))
+        return Results.BadRequest(new { error = "Invoice is only available after payment has been confirmed." });
+
+    try
+    {
+        var pdf = await invoiceService.GenerateInvoicePdfAsync(orderId);
+        return Results.File(pdf, "application/pdf", $"Invoice-{order.OrderNumber}.pdf");
+    }
+    catch (InvalidOperationException ex) when (ex.Message == "Order not found")
+    {
+        return Results.NotFound(new { error = "Order not found" });
+    }
 })
 .RequireAuthorization();
 
