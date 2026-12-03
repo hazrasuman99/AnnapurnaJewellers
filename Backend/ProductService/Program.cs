@@ -2416,6 +2416,304 @@ app.MapDelete("/api/products/{productId:guid}/reviews/{reviewId:guid}", async (
 })
 .RequireAuthorization();
 
+/* ════════════════════════════════════════════════════════════════════════════
+   MOD-25 — Product Review & Rating System (extensions + Q&A)
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── GET /api/products/{id}/reviews/{reviewId}  —  single review detail ───────
+app.MapGet("/api/products/{productId:guid}/reviews/{reviewId:guid}", async (
+    ProductDbContext db, Guid productId, Guid reviewId) =>
+{
+    var review = await db.Reviews
+        .Include(r => r.Reply)
+        .FirstOrDefaultAsync(r => r.Id == reviewId
+                               && r.ProductId == productId
+                               && r.Status == ReviewStatus.Approved);
+    return review is null ? Results.NotFound() : Results.Ok(review);
+});
+
+// ── POST /api/products/{productId}/reviews/{reviewId}/reply  —  store reply ──
+app.MapPost("/api/products/{productId:guid}/reviews/{reviewId:guid}/reply", async (
+    ProductDbContext db, HttpContext ctx, Guid productId, Guid reviewId,
+    ReviewReplyRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+
+    var review = await db.Reviews
+        .Include(r => r.Reply)
+        .FirstOrDefaultAsync(r => r.Id == reviewId && r.ProductId == productId);
+    if (review is null) return Results.NotFound();
+
+    if (review.Reply is not null)
+    {
+        // Update existing reply
+        review.Reply.Body       = req.Body;
+        review.Reply.ReplierName= req.ReplierName ?? "Annapurna Jewellers";
+        review.Reply.RepliedBy  = adminId;
+        review.Reply.UpdatedAt  = DateTime.UtcNow;
+    }
+    else
+    {
+        db.ReviewReplies.Add(new ReviewReply
+        {
+            Id          = Guid.NewGuid(),
+            ReviewId    = reviewId,
+            Body        = req.Body,
+            ReplierName = req.ReplierName ?? "Annapurna Jewellers",
+            RepliedBy   = adminId,
+            CreatedAt   = DateTime.UtcNow,
+            UpdatedAt   = DateTime.UtcNow,
+        });
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { message = "Reply saved." });
+})
+.RequireAuthorization();
+
+// ── DELETE /api/products/{productId}/reviews/{reviewId}/reply  ───────────────
+app.MapDelete("/api/products/{productId:guid}/reviews/{reviewId:guid}/reply", async (
+    ProductDbContext db, Guid productId, Guid reviewId) =>
+{
+    var reply = await db.ReviewReplies.FirstOrDefaultAsync(r => r.ReviewId == reviewId);
+    if (reply is null) return Results.NotFound();
+    db.ReviewReplies.Remove(reply);
+    await db.SaveChangesAsync();
+    return Results.Ok();
+})
+.RequireAuthorization();
+
+// ── POST /api/products/{productId}/reviews/{reviewId}/report  —  flag review ─
+app.MapPost("/api/products/{productId:guid}/reviews/{reviewId:guid}/report", async (
+    ProductDbContext db, HttpContext ctx, Guid productId, Guid reviewId,
+    ReportReviewRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var alreadyReported = await db.ReviewReports
+        .AnyAsync(r => r.ReviewId == reviewId && r.ReportedByUserId == userId);
+    if (alreadyReported)
+        return Results.Conflict(new { error = "You have already reported this review." });
+
+    var review = await db.Reviews
+        .FirstOrDefaultAsync(r => r.Id == reviewId && r.ProductId == productId
+                                                    && r.Status == ReviewStatus.Approved);
+    if (review is null) return Results.NotFound();
+
+    db.ReviewReports.Add(new ReviewReport
+    {
+        Id               = Guid.NewGuid(),
+        ReviewId         = reviewId,
+        ReportedByUserId = userId,
+        Reason           = req.Reason,
+        Details          = req.Details,
+        CreatedAt        = DateTime.UtcNow,
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { message = "Report submitted." });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/review-reports  —  unresolved report queue ────────────────
+app.MapGet("/api/admin/review-reports", async (
+    ProductDbContext db, bool? resolved = false,
+    int page = 1, int pageSize = 25) =>
+{
+    var q = db.ReviewReports.AsQueryable();
+    if (resolved.HasValue) q = q.Where(r => r.Resolved == resolved.Value);
+
+    var total = await q.CountAsync();
+    var items = await q
+        .OrderBy(r => r.CreatedAt)
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(r => new
+        {
+            r.Id, r.ReviewId, r.ReportedByUserId,
+            Reason = r.Reason.ToString(), r.Details,
+            r.Resolved, r.ResolvedBy, r.ResolvedAt, r.CreatedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(new { total, page, pageSize, items });
+})
+.RequireAuthorization();
+
+// ── PATCH /api/admin/review-reports/{id}/resolve  ────────────────────────────
+app.MapPatch("/api/admin/review-reports/{id:guid}/resolve", async (
+    ProductDbContext db, HttpContext ctx, Guid id) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+    var report  = await db.ReviewReports.FindAsync(id);
+    if (report is null) return Results.NotFound();
+
+    report.Resolved   = true;
+    report.ResolvedBy = adminId;
+    report.ResolvedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { message = "Report resolved." });
+})
+.RequireAuthorization();
+
+// ── GET /api/products/{id}/questions  —  public Q&A list ─────────────────────
+app.MapGet("/api/products/{id:guid}/questions", async (
+    ProductDbContext db, Guid id,
+    int page = 1, int pageSize = 10) =>
+{
+    var q = db.ProductQuestions
+        .Include(q => q.Answers.OrderByDescending(a => a.IsFromAdmin).ThenByDescending(a => a.HelpfulVotes))
+        .Where(q => q.ProductId == id && q.Status != QuestionStatus.Closed);
+
+    var total = await q.CountAsync();
+    var items = await q
+        .OrderByDescending(q => q.CreatedAt)
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .ToListAsync();
+
+    return Results.Ok(new { total, page, pageSize, items });
+});
+
+// ── POST /api/products/{id}/questions  —  ask a question ─────────────────────
+app.MapPost("/api/products/{id:guid}/questions", async (
+    ProductDbContext db, HttpContext ctx, Guid id, AskQuestionRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var product = await db.Products.FindAsync(id);
+    if (product is null) return Results.NotFound();
+
+    var question = new ProductQuestion
+    {
+        Id            = Guid.NewGuid(),
+        ProductId     = id,
+        AskedByUserId = userId,
+        AskerName     = req.AskerName,
+        Body          = req.Body,
+        Status        = QuestionStatus.Open,
+        CreatedAt     = DateTime.UtcNow,
+    };
+
+    db.ProductQuestions.Add(question);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/products/{id}/questions/{question.Id}", question);
+})
+.RequireAuthorization();
+
+// ── POST /api/products/{productId}/questions/{questionId}/answers  ────────────
+app.MapPost("/api/products/{productId:guid}/questions/{questionId:guid}/answers", async (
+    ProductDbContext db, HttpContext ctx,
+    Guid productId, Guid questionId, AnswerQuestionRequest req) =>
+{
+    var userId   = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var isAdmin  = ctx.User.IsInRole("Admin");
+
+    var question = await db.ProductQuestions
+        .FirstOrDefaultAsync(q => q.Id == questionId && q.ProductId == productId);
+    if (question is null) return Results.NotFound();
+
+    var answer = new ProductAnswer
+    {
+        Id               = Guid.NewGuid(),
+        QuestionId       = questionId,
+        AnsweredByUserId = userId,
+        AnswererName     = req.AnswererName,
+        Body             = req.Body,
+        IsFromAdmin      = isAdmin,
+        HelpfulVotes     = 0,
+        CreatedAt        = DateTime.UtcNow,
+        UpdatedAt        = DateTime.UtcNow,
+    };
+
+    db.ProductAnswers.Add(answer);
+
+    if (question.Status == QuestionStatus.Open)
+        question.Status = QuestionStatus.Answered;
+
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/products/{productId}/questions/{questionId}/answers/{answer.Id}", answer);
+})
+.RequireAuthorization();
+
+// ── POST /api/products/{productId}/questions/{questionId}/answers/{answerId}/helpful ─
+app.MapPost("/api/products/{productId:guid}/questions/{questionId:guid}/answers/{answerId:guid}/helpful", async (
+    ProductDbContext db, Guid productId, Guid questionId, Guid answerId) =>
+{
+    var answer = await db.ProductAnswers
+        .FirstOrDefaultAsync(a => a.Id == answerId && a.QuestionId == questionId);
+    if (answer is null) return Results.NotFound();
+
+    answer.HelpfulVotes++;
+    answer.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { answer.HelpfulVotes });
+});
+
+// ── PATCH /api/admin/questions/{id}  —  close a question ─────────────────────
+app.MapPatch("/api/admin/questions/{id:guid}", async (
+    ProductDbContext db, Guid id, PatchQuestionRequest req) =>
+{
+    var question = await db.ProductQuestions.FindAsync(id);
+    if (question is null) return Results.NotFound();
+
+    question.Status = req.Status;
+    await db.SaveChangesAsync();
+    return Results.Ok(question);
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/questions  —  all open questions ───────────────────────────
+app.MapGet("/api/admin/questions", async (
+    ProductDbContext db, QuestionStatus? status,
+    int page = 1, int pageSize = 25) =>
+{
+    var q = db.ProductQuestions
+        .Include(q => q.Answers)
+        .AsQueryable();
+
+    if (status.HasValue) q = q.Where(x => x.Status == status.Value);
+
+    var total = await q.CountAsync();
+    var items = await q
+        .OrderByDescending(x => x.CreatedAt)
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .ToListAsync();
+
+    return Results.Ok(new { total, page, pageSize, items });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/reviews/stats  —  review dashboard ────────────────────────
+app.MapGet("/api/admin/reviews/stats", async (ProductDbContext db) =>
+{
+    var byStatus = await db.Reviews
+        .GroupBy(r => r.Status)
+        .Select(g => new { Status = g.Key.ToString(), Count = g.Count() })
+        .ToListAsync();
+
+    var pendingReports = await db.ReviewReports
+        .CountAsync(r => !r.Resolved);
+
+    var openQuestions = await db.ProductQuestions
+        .CountAsync(q => q.Status == QuestionStatus.Open);
+
+    var topRated = await db.Products
+        .Where(p => p.RatingCount >= 3)
+        .OrderByDescending(p => p.RatingAverage)
+        .Take(5)
+        .Select(p => new { p.Id, p.Name, p.RatingAverage, p.RatingCount })
+        .ToListAsync();
+
+    return Results.Ok(new { byStatus, pendingReports, openQuestions, topRated });
+})
+.RequireAuthorization();
+
+// ── MOD-25 request records ─────────────────────────────────────────────────
+record ReviewReplyRequest(string Body, string? ReplierName);
+record ReportReviewRequest(ReviewReportReason Reason, string? Details);
+record AskQuestionRequest(string Body, string AskerName);
+record AnswerQuestionRequest(string Body, string AnswererName);
+record PatchQuestionRequest(QuestionStatus Status);
+
 app.Run();
 
 // -------------------- LOCAL RECORDS --------------------

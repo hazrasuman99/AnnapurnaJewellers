@@ -32,6 +32,12 @@ namespace ProductService.Data
         // MOD-20: Hallmarking
         public DbSet<HallmarkCertificate> HallmarkCertificates => Set<HallmarkCertificate>();
 
+        // MOD-25: Review extensions + Q&A
+        public DbSet<ReviewReply>      ReviewReplies      => Set<ReviewReply>();
+        public DbSet<ReviewReport>     ReviewReports      => Set<ReviewReport>();
+        public DbSet<ProductQuestion>  ProductQuestions   => Set<ProductQuestion>();
+        public DbSet<ProductAnswer>    ProductAnswers     => Set<ProductAnswer>();
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -137,6 +143,73 @@ namespace ProductService.Data
             {
                 e.Property(v => v.Sku).HasMaxLength(100);
                 e.Property(v => v.IsHallmarked).HasDefaultValue(false);
+            });
+
+            // MOD-25: ReviewReply (1-to-1 with Review)
+            modelBuilder.Entity<ReviewReply>(e =>
+            {
+                e.HasKey(r => r.Id);
+                e.HasOne(r => r.Review)
+                    .WithOne(rv => rv.Reply)
+                    .HasForeignKey<ReviewReply>(r => r.ReviewId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.HasIndex(r => r.ReviewId)
+                    .IsUnique()
+                    .HasDatabaseName("IX_ReviewReplies_ReviewId");
+                e.Property(r => r.ReplierName).HasMaxLength(200);
+                e.Property(r => r.RepliedBy).HasMaxLength(256);
+                e.Property(r => r.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+                e.Property(r => r.UpdatedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // MOD-25: ReviewReport
+            modelBuilder.Entity<ReviewReport>(e =>
+            {
+                e.HasKey(r => r.Id);
+                e.HasOne(r => r.Review)
+                    .WithMany(rv => rv.Reports)
+                    .HasForeignKey(r => r.ReviewId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.HasIndex(r => r.ReviewId)
+                    .HasDatabaseName("IX_ReviewReports_ReviewId");
+                e.HasIndex(r => new { r.ReviewId, r.ReportedByUserId })
+                    .IsUnique()
+                    .HasDatabaseName("IX_ReviewReports_ReviewId_UserId");
+                e.Property(r => r.Reason).HasConversion<int>();
+                e.Property(r => r.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // MOD-25: ProductQuestion
+            modelBuilder.Entity<ProductQuestion>(e =>
+            {
+                e.HasKey(q => q.Id);
+                e.HasOne(q => q.Product)
+                    .WithMany()
+                    .HasForeignKey(q => q.ProductId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.HasIndex(q => q.ProductId)
+                    .HasDatabaseName("IX_ProductQuestions_ProductId");
+                e.HasIndex(q => q.Status)
+                    .HasDatabaseName("IX_ProductQuestions_Status");
+                e.Property(q => q.AskerName).HasMaxLength(200);
+                e.Property(q => q.Status).HasConversion<int>().HasDefaultValue(QuestionStatus.Open);
+                e.Property(q => q.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // MOD-25: ProductAnswer
+            modelBuilder.Entity<ProductAnswer>(e =>
+            {
+                e.HasKey(a => a.Id);
+                e.HasOne(a => a.Question)
+                    .WithMany(q => q.Answers)
+                    .HasForeignKey(a => a.QuestionId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.HasIndex(a => a.QuestionId)
+                    .HasDatabaseName("IX_ProductAnswers_QuestionId");
+                e.Property(a => a.AnswererName).HasMaxLength(200);
+                e.Property(a => a.HelpfulVotes).HasDefaultValue(0);
+                e.Property(a => a.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+                e.Property(a => a.UpdatedAt).HasDefaultValueSql("timezone('utc', now())");
             });
 
             // MOD-17: WishlistItem

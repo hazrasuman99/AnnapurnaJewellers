@@ -837,6 +837,235 @@ namespace ProductService.Migrations
                     b.Navigation("Variant");
                 });
 
+            // MOD-25: ReviewReply
+            modelBuilder.Entity("ProductService.Models.ReviewReply", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReplierName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("RepliedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReviewReplies_ReviewId");
+
+                    b.ToTable("ReviewReplies");
+                });
+
+            // MOD-25: ReviewReport
+            modelBuilder.Entity("ProductService.Models.ReviewReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReportedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Reason")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Details")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Resolved")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ResolvedBy")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewId")
+                        .HasDatabaseName("IX_ReviewReports_ReviewId");
+
+                    b.HasIndex("ReviewId", "ReportedByUserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReviewReports_ReviewId_UserId");
+
+                    b.ToTable("ReviewReports");
+                });
+
+            // MOD-25: ProductQuestion
+            modelBuilder.Entity("ProductService.Models.ProductQuestion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AskedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AskerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId")
+                        .HasDatabaseName("IX_ProductQuestions_ProductId");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("IX_ProductQuestions_Status");
+
+                    b.ToTable("ProductQuestions");
+                });
+
+            // MOD-25: ProductAnswer
+            modelBuilder.Entity("ProductService.Models.ProductAnswer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("QuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AnsweredByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AnswererName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsFromAdmin")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("HelpfulVotes")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuestionId")
+                        .HasDatabaseName("IX_ProductAnswers_QuestionId");
+
+                    b.ToTable("ProductAnswers");
+                });
+
+            // MOD-25: ReviewReply navigation
+            modelBuilder.Entity("ProductService.Models.ReviewReply", b =>
+                {
+                    b.HasOne("ProductService.Models.Review", "Review")
+                        .WithOne("Reply")
+                        .HasForeignKey("ProductService.Models.ReviewReply", "ReviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Review");
+                });
+
+            // MOD-25: ReviewReport navigation
+            modelBuilder.Entity("ProductService.Models.ReviewReport", b =>
+                {
+                    b.HasOne("ProductService.Models.Review", "Review")
+                        .WithMany("Reports")
+                        .HasForeignKey("ReviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Review");
+                });
+
+            // MOD-25: ProductQuestion navigation
+            modelBuilder.Entity("ProductService.Models.ProductQuestion", b =>
+                {
+                    b.HasOne("ProductService.Models.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+                    b.Navigation("Answers");
+                });
+
+            // MOD-25: ProductAnswer navigation
+            modelBuilder.Entity("ProductService.Models.ProductAnswer", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductQuestion", "Question")
+                        .WithMany("Answers")
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Question");
+                });
+
+            // MOD-25: Review navigation extensions
+            modelBuilder.Entity("ProductService.Models.Review", b =>
+                {
+                    b.Navigation("Reply");
+                    b.Navigation("Reports");
+                });
+
 #pragma warning restore 612, 618
         }
     }

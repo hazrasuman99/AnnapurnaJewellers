@@ -44,6 +44,10 @@ public class Review
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<ReviewHelpfulVote> HelpfulVoteRecords { get; set; } = new List<ReviewHelpfulVote>();
+
+    // MOD-25 extensions
+    public ReviewReply?               Reply   { get; set; }
+    public ICollection<ReviewReport>  Reports { get; set; } = new List<ReviewReport>();
 }
 
 public enum ReviewStatus
