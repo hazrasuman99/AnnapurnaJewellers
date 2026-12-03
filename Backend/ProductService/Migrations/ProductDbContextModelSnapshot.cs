@@ -205,6 +205,10 @@ namespace ProductService.Migrations
                     b.Property<int>("PurchaseIntent")
                         .HasColumnType("integer");
 
+                    b.Property<decimal>("WastagePercentage")
+                        .HasDefaultValue(0m)
+                        .HasColumnType("numeric");
+
                     b.Property<decimal>("WeightInGrams")
                         .HasColumnType("numeric");
 
@@ -215,6 +219,68 @@ namespace ProductService.Migrations
                     b.HasIndex("ProductId");
 
                     b.ToTable("ProductVariants");
+                });
+
+            modelBuilder.Entity("ProductService.Models.RateHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MetalPurityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("PreviousRate")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("NewRate")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MetalPurityId", "ChangedAt");
+
+                    b.ToTable("RateHistories");
+                });
+
+            modelBuilder.Entity("ProductService.Models.GemstoneRate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GemstoneType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Quality")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("RatePerUnit")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("RateUnit")
+                        .IsRequired()
+                        .HasDefaultValue("Ratti")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GemstoneType", "Quality")
+                        .IsUnique();
+
+                    b.ToTable("GemstoneRates");
                 });
 
             modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
@@ -249,6 +315,17 @@ namespace ProductService.Migrations
                 });
 
             modelBuilder.Entity("ProductService.Models.MarketRate", b =>
+                {
+                    b.HasOne("ProductService.Models.MetalPurity", "MetalPurity")
+                        .WithMany()
+                        .HasForeignKey("MetalPurityId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MetalPurity");
+                });
+
+            modelBuilder.Entity("ProductService.Models.RateHistory", b =>
                 {
                     b.HasOne("ProductService.Models.MetalPurity", "MetalPurity")
                         .WithMany()

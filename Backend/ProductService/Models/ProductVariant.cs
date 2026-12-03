@@ -17,6 +17,12 @@ namespace ProductService.Models
         // still per gram
         public decimal MakingChargePerGram { get; set; }
 
+        /// <summary>
+        /// Wastage as % of metal value (e.g. 3 = 3%). PRD MOD-13.
+        /// Default 0 for backward compatibility with existing variants.
+        /// </summary>
+        public decimal WastagePercentage { get; set; } = 0m;
+
         // optional but recommended
         public decimal FinalPrice { get; set; }
 

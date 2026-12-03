@@ -2,74 +2,77 @@
 using ProductService.Data;
 using ProductService.Models;
 
-namespace ProductService.Service
+namespace ProductService.Service;
+
+public class PriceRefreshService
 {
-    public class PriceRefreshService
+    private readonly ProductDbContext _db;
+
+    public PriceRefreshService(ProductDbContext db)
     {
-        private readonly ProductDbContext _db;
+        _db = db;
+    }
 
-        public PriceRefreshService(ProductDbContext db)
+    /// <summary>
+    /// Re-calculates FinalPrice for all variants that use any purity of the given metal.
+    /// Called after a gold or silver rate change.
+    /// </summary>
+    public async Task RefreshPricesForMetalAsync(Guid metalId)
+    {
+        var purityIds = await _db.MetalPurities
+            .Where(p => p.MetalId == metalId)
+            .Select(p => p.Id)
+            .ToListAsync();
+
+        var variants = await _db.ProductVariants
+            .Where(v => purityIds.Contains(v.MetalPurityId))
+            .AsTracking()
+            .ToListAsync();
+
+        foreach (var variant in variants)
         {
-            _db = db;
+            variant.FinalPrice = await PriceCalculator.CalculateAsync(_db, variant);
         }
 
-        /// <summary>
-        /// Refreshes prices for ALL variants of a metal
-        /// when the base purity price changes (e.g., 24K Gold).
-        /// </summary>
-        public async Task RefreshPricesForBasePurityAsync(Guid basePurityId)
+        await _db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Re-calculates FinalPrice for all variants with any diamond component.
+    /// Called after a diamond rate matrix change.
+    /// </summary>
+    public async Task RefreshPricesForDiamondsAsync()
+    {
+        // Find variant IDs that have diamonds
+        var variantIdsWithDiamonds = await _db.VariantDiamonds
+            .Select(d => d.ProductVariantId)
+            .Distinct()
+            .ToListAsync();
+
+        var variants = await _db.ProductVariants
+            .Where(v => variantIdsWithDiamonds.Contains(v.Id))
+            .AsTracking()
+            .ToListAsync();
+
+        foreach (var variant in variants)
         {
-            var basePurity = await _db.MetalPurities
-                .Include(p => p.Metal)
-                .FirstOrDefaultAsync(p => p.Id == basePurityId);
-
-            if (basePurity == null)
-                return;
-
-            // 🔒 HARD GUARD: ONLY GOLD IS DERIVED
-            if (basePurity.Metal.Name != "Gold")
-                return;
-
-            var metalId = basePurity.MetalId;
-
-            // All purities of GOLD
-            var purityIds = await _db.MetalPurities
-                .Where(p => p.MetalId == metalId)
-                .Select(p => p.Id)
-                .ToListAsync();
-
-            var rates = await _db.MarketRates
-                .Where(r => purityIds.Contains(r.MetalPurityId))
-                .ToListAsync();
-
-            var variants = await _db.ProductVariants
-                .Where(v => purityIds.Contains(v.MetalPurityId))
-                .ToListAsync();
-
-            foreach (var variant in variants)
-            {
-                variant.FinalPrice = PriceCalculator.Calculate(_db, variant);
-            }
-
-            await _db.SaveChangesAsync();
+            variant.FinalPrice = await PriceCalculator.CalculateAsync(_db, variant);
         }
 
-        public async Task RefreshPricesForDiamondsAsync()
-        {
-            var variants = await _db.ProductVariants
-                .Where(v =>
-                    _db.VariantDiamonds
-                        .Any(d => d.ProductVariantId == v.Id))
-                .AsTracking()
-                .ToListAsync();
+        await _db.SaveChangesAsync();
+    }
 
-            foreach (var variant in variants)
-            {
-                variant.FinalPrice = PriceCalculator.Calculate(_db, variant);
-            }
+    /// <summary>
+    /// Re-calculates FinalPrice for a single specific purity (backward compat helper).
+    /// </summary>
+    public async Task RefreshPricesForBasePurityAsync(Guid purityId)
+    {
+        var purity = await _db.MetalPurities
+            .Include(p => p.Metal)
+            .FirstOrDefaultAsync(p => p.Id == purityId);
 
-            await _db.SaveChangesAsync();
-        }
+        if (purity == null) return;
 
+        await RefreshPricesForMetalAsync(purity.MetalId);
     }
 }

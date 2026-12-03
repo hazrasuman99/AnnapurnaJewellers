@@ -17,6 +17,8 @@ namespace ProductService.Data
         public DbSet<MarketRate> MarketRates => Set<MarketRate>();
         public DbSet<VariantDiamond> VariantDiamonds => Set<VariantDiamond>();
         public DbSet<DiamondRate> DiamondRates => Set<DiamondRate>();
+        public DbSet<RateHistory> RateHistories => Set<RateHistory>();
+        public DbSet<GemstoneRate> GemstoneRates => Set<GemstoneRate>();
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)

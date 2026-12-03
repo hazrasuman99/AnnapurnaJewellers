@@ -9,6 +9,7 @@ namespace ProductService.DTOs
 
         public decimal WeightInGrams { get; set; }
         public decimal MakingChargePerGram { get; set; }
+        public decimal WastagePercentage { get; set; } = 0m;
         public PurchaseIntent PurchaseIntent { get; set; }
     }
 }

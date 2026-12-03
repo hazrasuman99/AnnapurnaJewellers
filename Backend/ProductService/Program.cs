@@ -322,6 +322,7 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
         MetalPurityId = req.MetalPurityId,
         WeightInGrams = req.WeightInGrams,
         MakingChargePerGram = req.MakingChargePerGram,
+        WastagePercentage = req.WastagePercentage,
         PurchaseIntent = req.PurchaseIntent
     };
 
@@ -337,56 +338,103 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
+// POST /api/admin/market-rates — Rate Centre: update gold or silver rate
+// PRD MOD-14: logs audit trail, warns on >10% change, refreshes variant prices
 app.MapPost("/api/admin/market-rates", async (
     BaseMarketRateRequest req,
-    ProductDbContext db,
     MarketRateService marketRateService,
-    PriceRefreshService priceRefreshService
+    PriceRefreshService priceRefreshService,
+    string? changedBy
 ) =>
 {
-    var purity = await db.MetalPurities
-        .Include(p => p.Metal)
-        .FirstOrDefaultAsync(p => p.Id == req.MetalPurityId);
+    var result = await marketRateService.UpdateRateAsync(
+        req.MetalPurityId,
+        req.PricePerGram,
+        changedBy ?? "admin"
+    );
 
-    if (purity == null)
-        return Results.NotFound("Metal purity not found");
+    // Refresh all variant prices for this metal (async)
+    await priceRefreshService.RefreshPricesForMetalAsync(result.MetalId);
 
-    // 🟡 GOLD → base pricing + refresh
-    if (purity.Metal.Name == "Gold")
+    return Results.Ok(new
     {
-        await marketRateService.UpdateBasePurityRateAsync(
-            req.MetalPurityId,
-            req.PricePerGram
-        );
-
-        await priceRefreshService
-            .RefreshPricesForBasePurityAsync(req.MetalPurityId);
-
-        return Results.Ok("Gold base price updated and variants refreshed");
-    }
-
-    // ⚪ SILVER / 💎 DIAMOND → manual pricing only
-    var rate = await db.MarketRates
-        .FirstOrDefaultAsync(r => r.MetalPurityId == req.MetalPurityId);
-
-    if (rate == null)
-    {
-        rate = new MarketRate
-        {
-            Id = Guid.NewGuid(),
-            MetalPurityId = req.MetalPurityId
-        };
-        db.MarketRates.Add(rate);
-    }
-
-    rate.PricePerGram = req.PricePerGram;
-    rate.UpdatedAt = DateTime.UtcNow;
-
-    await db.SaveChangesAsync();
-
-    return Results.Ok($"{purity.Metal.Name} price updated manually");
+        message      = $"{result.MetalName} {result.PurityName} rate updated",
+        previousRate = result.PreviousRate,
+        newRate      = result.NewRate,
+        warning      = result.LargeChangeWarning
+            ? $"⚠ Rate changed by more than 10% — please verify"
+            : null
+    });
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+// GET /api/admin/rates — Rate Centre dashboard (all metals + 30-day history)
+// PRD MOD-14 FR-14-03
+app.MapGet("/api/admin/rates", async (
+    int? historyDays,
+    MarketRateService marketRateService
+) =>
+{
+    var rates = await marketRateService.GetAllRatesAsync(historyDays ?? 30);
+    return Results.Ok(rates);
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+// GET /api/public/rates — Gold Rate Today page (public, no auth)
+// PRD MOD-14 FR-14-04
+app.MapGet("/api/public/rates", async (MarketRateService marketRateService) =>
+{
+    var rates = await marketRateService.GetAllRatesAsync(historyDays: 0);
+    var today = rates.Select(r => new
+    {
+        metalName   = r.MetalName,
+        purityName  = r.PurityName,
+        ratePerGram = r.CurrentRate,
+        updatedAt   = r.LastUpdatedAt
+    });
+    return Results.Ok(today);
+});
+
+// GET /api/products/{productId}/price-breakdown — per-variant price breakdown
+// PRD MOD-13 FR-13-06: show itemised breakdown on product detail page
+app.MapGet("/api/products/{productId:guid}/price-breakdown", async (
+    Guid productId,
+    Guid? variantId,
+    ProductDbContext db
+) =>
+{
+    // If variantId not given, pick the cheapest variant
+    var variant = variantId.HasValue
+        ? await db.ProductVariants.FindAsync(variantId.Value)
+        : await db.ProductVariants
+            .Where(v => v.ProductId == productId)
+            .OrderBy(v => v.FinalPrice)
+            .FirstOrDefaultAsync();
+
+    if (variant == null)
+        return Results.NotFound("Variant not found");
+
+    var breakup = await PriceCalculator.GetBreakupAsync(db, variant);
+
+    return Results.Ok(new
+    {
+        metalCost    = breakup.MetalCost,
+        wastageCost  = breakup.WastageCost,
+        makingCharge = breakup.MakingCharge,
+        diamondCost  = breakup.DiamondCost,
+        gemstoneCost = breakup.GemstoneCost,
+        gstMetal     = breakup.GstMetal,
+        gstMaking    = breakup.GstMaking,
+        totalGst     = breakup.TotalGst,
+        subTotal     = breakup.SubTotal,
+        finalPrice   = breakup.FinalPrice,
+        gstMetalRate  = breakup.GstMetalRate,
+        gstMakingRate = breakup.GstMakingRate,
+        components   = breakup.Components
+            .Where(c => c.Amount > 0)
+            .Select(c => new { c.Name, c.Amount })
+    });
+});
 
 app.MapGet("/api/products/search", async (
     string? q,
@@ -491,6 +539,7 @@ app.MapPost("/api/admin/products", async (
                 MetalPurityId = dto.PurityId,
                 WeightInGrams = dto.WeightInGrams,
                 MakingChargePerGram = dto.MakingChargePerGram,
+                WastagePercentage = dto.WastagePercentage,
                 PurchaseIntent = dto.PurchaseIntent
             };
 
@@ -866,6 +915,7 @@ record CreateVariantRequest(
     Guid MetalPurityId,
     decimal WeightInGrams,
     decimal MakingChargePerGram,
+    decimal WastagePercentage,
     PurchaseIntent PurchaseIntent
 );
 
