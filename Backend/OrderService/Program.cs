@@ -2575,6 +2575,236 @@ app.MapGet("/api/admin/dashboard/orders/today", async (OrderDbContext db) =>
 })
 .RequireAuthorization();
 
+/* ════════════════════════════════════════════════════════════════════════════
+   MOD-19 — GST Reporting
+   Business store state: Maharashtra (MH) — same state = CGST+SGST, else IGST.
+   Jewellery GST rate: 3% flat (HSN 7113 / 7114 / 7117).
+   ════════════════════════════════════════════════════════════════════════════ */
+
+const string StoreState = "Maharashtra";
+
+// ── GET /api/admin/gst/summary  —  GSTR-1 style monthly summary ───────────
+app.MapGet("/api/admin/gst/summary", async (
+    OrderDbContext db,
+    int year,
+    int month) =>
+{
+    var from = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
+    var to   = from.AddMonths(1);
+
+    var orders = await db.Orders
+        .Where(o => o.CreatedAt >= from && o.CreatedAt < to
+                 && o.Status != OrderStatus.Cancelled
+                 && o.Status != OrderStatus.PaymentPending
+                 && o.Status != OrderStatus.PaymentFailed)
+        .Include(o => o.Items)
+        .ToListAsync();
+
+    var totalTaxable  = orders.Sum(o => o.SubTotal - o.DiscountAmount);
+    var totalTax      = orders.Sum(o => o.TaxAmount);
+    var totalRevenue  = orders.Sum(o => o.TotalAmount);
+    var orderCount    = orders.Count;
+
+    // Split intra-state (CGST+SGST) vs inter-state (IGST)
+    var intra = orders.Where(o => o.BillingAddress.State == StoreState).ToList();
+    var inter = orders.Where(o => o.BillingAddress.State != StoreState).ToList();
+
+    var intraTax  = intra.Sum(o => o.TaxAmount);
+    var interTax  = inter.Sum(o => o.TaxAmount);
+
+    // HSN-wise summary (GSTR-1 Table 12)
+    var hsnSummary = orders
+        .SelectMany(o => o.Items)
+        .GroupBy(i => i.HsnCode)
+        .Select(g => new
+        {
+            HsnCode       = g.Key,
+            Quantity      = g.Sum(i => i.Quantity),
+            TaxableValue  = Math.Round(g.Sum(i => i.ItemTotal) / 1.03m, 2),
+            GstRate       = "3%",
+            TotalTax      = Math.Round(g.Sum(i => i.ItemTotal) - g.Sum(i => i.ItemTotal) / 1.03m, 2),
+        })
+        .OrderBy(x => x.HsnCode)
+        .ToList();
+
+    return Results.Ok(new
+    {
+        Period         = $"{year}-{month:D2}",
+        OrderCount     = orderCount,
+        TaxableAmount  = Math.Round(totalTaxable, 2),
+        TotalTax       = Math.Round(totalTax, 2),
+        TotalRevenue   = Math.Round(totalRevenue, 2),
+        IntraState = new
+        {
+            Orders = intra.Count,
+            CGST   = Math.Round(intraTax / 2, 2),
+            SGST   = Math.Round(intraTax / 2, 2),
+            Total  = Math.Round(intraTax, 2),
+        },
+        InterState = new
+        {
+            Orders = inter.Count,
+            IGST   = Math.Round(interTax, 2),
+        },
+        HsnWiseSummary = hsnSummary,
+    });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/gst/invoices  —  line-by-line tax invoice list ─────────
+app.MapGet("/api/admin/gst/invoices", async (
+    OrderDbContext db,
+    int year,
+    int month,
+    int page = 1,
+    int pageSize = 50) =>
+{
+    var from = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
+    var to   = from.AddMonths(1);
+
+    var query = db.Orders
+        .Where(o => o.CreatedAt >= from && o.CreatedAt < to
+                 && o.Status != OrderStatus.Cancelled
+                 && o.Status != OrderStatus.PaymentPending
+                 && o.Status != OrderStatus.PaymentFailed)
+        .OrderBy(o => o.CreatedAt);
+
+    var total = await query.CountAsync();
+    var orders = await query
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Include(o => o.Items)
+        .ToListAsync();
+
+    var invoices = orders.Select(o =>
+    {
+        var taxable   = o.SubTotal - o.DiscountAmount;
+        var isIntra   = o.BillingAddress.State == StoreState;
+        return new
+        {
+            InvoiceNumber   = o.OrderNumber,
+            InvoiceDate     = o.CreatedAt,
+            CustomerName    = o.CustomerName,
+            CustomerEmail   = o.CustomerEmail,
+            BillingState    = o.BillingAddress.State,
+            SupplyType      = isIntra ? "Intra-State" : "Inter-State",
+            TaxableAmount   = Math.Round(taxable, 2),
+            CGST            = isIntra ? Math.Round(o.TaxAmount / 2, 2) : 0m,
+            SGST            = isIntra ? Math.Round(o.TaxAmount / 2, 2) : 0m,
+            IGST            = isIntra ? 0m : Math.Round(o.TaxAmount, 2),
+            TotalTax        = Math.Round(o.TaxAmount, 2),
+            Discount        = o.DiscountAmount,
+            GrandTotal      = Math.Round(o.TotalAmount, 2),
+            Items = o.Items.Select(i => new
+            {
+                i.ProductName,
+                i.HsnCode,
+                i.SacCode,
+                i.Quantity,
+                i.ItemTotal,
+                TaxableValue = Math.Round(i.ItemTotal / 1.03m, 2),
+                Tax          = Math.Round(i.ItemTotal - i.ItemTotal / 1.03m, 2),
+            }),
+        };
+    }).ToList();
+
+    return Results.Ok(new
+    {
+        Period     = $"{year}-{month:D2}",
+        TotalCount = total,
+        Page       = page,
+        PageSize   = pageSize,
+        TotalPages = (int)Math.Ceiling(total / (double)pageSize),
+        Invoices   = invoices,
+    });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/gst/quarterly  —  quarterly aggregate (3-month rollup) ─
+app.MapGet("/api/admin/gst/quarterly", async (
+    OrderDbContext db,
+    int year,
+    int quarter) =>  // 1–4
+{
+    if (quarter < 1 || quarter > 4)
+        return Results.BadRequest(new { error = "Quarter must be 1–4." });
+
+    var startMonth = (quarter - 1) * 3 + 1;
+    var from = new DateTime(year, startMonth, 1, 0, 0, 0, DateTimeKind.Utc);
+    var to   = from.AddMonths(3);
+
+    var rows = await db.Orders
+        .Where(o => o.CreatedAt >= from && o.CreatedAt < to
+                 && o.Status != OrderStatus.Cancelled
+                 && o.Status != OrderStatus.PaymentPending
+                 && o.Status != OrderStatus.PaymentFailed)
+        .GroupBy(o => o.CreatedAt.Month)
+        .Select(g => new
+        {
+            Month        = g.Key,
+            Orders       = g.Count(),
+            TaxableAmount = g.Sum(o => o.SubTotal - o.DiscountAmount),
+            TaxCollected = g.Sum(o => o.TaxAmount),
+            Revenue      = g.Sum(o => o.TotalAmount),
+        })
+        .OrderBy(x => x.Month)
+        .ToListAsync();
+
+    var totalTax      = rows.Sum(r => r.TaxCollected);
+    var totalTaxable  = rows.Sum(r => r.TaxableAmount);
+
+    return Results.Ok(new
+    {
+        Year          = year,
+        Quarter       = $"Q{quarter}",
+        Months        = rows,
+        TotalTaxable  = Math.Round(totalTaxable, 2),
+        TotalTax      = Math.Round(totalTax, 2),
+        CGST          = Math.Round(totalTax / 2, 2),  // approx (mixed intra/inter)
+        SGST          = Math.Round(totalTax / 2, 2),
+        Note          = "CGST/SGST split is approximate; use monthly summary for exact intra/inter breakdown.",
+    });
+})
+.RequireAuthorization();
+
+// ── GET /api/admin/gst/returns-summary  —  credit notes (refunds) ─────────
+app.MapGet("/api/admin/gst/returns-summary", async (
+    OrderDbContext db,
+    int year,
+    int month) =>
+{
+    var from = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
+    var to   = from.AddMonths(1);
+
+    var refunds = await db.Orders
+        .Where(o => o.CreatedAt >= from && o.CreatedAt < to
+                 && o.RefundAmount != null && o.RefundAmount > 0)
+        .Select(o => new
+        {
+            o.OrderNumber,
+            o.CustomerName,
+            o.RefundAmount,
+            o.CreatedAt,
+            BillingState   = o.BillingAddress.State,
+        })
+        .ToListAsync();
+
+    var totalRefund   = refunds.Sum(r => r.RefundAmount ?? 0m);
+    // Tax component of refund = refund / 1.03 * 0.03
+    var taxReversed   = Math.Round(totalRefund / 1.03m * 0.03m, 2);
+
+    return Results.Ok(new
+    {
+        Period        = $"{year}-{month:D2}",
+        RefundCount   = refunds.Count,
+        TotalRefunded = Math.Round(totalRefund, 2),
+        TaxReversed   = taxReversed,
+        CgstReversed  = Math.Round(taxReversed / 2, 2),
+        SgstReversed  = Math.Round(taxReversed / 2, 2),
+        Items         = refunds,
+    });
+})
+.RequireAuthorization();
+
 app.Run();
 
 // ── Coupon evaluation helper (shared by validate + checkout) ─────────────────
