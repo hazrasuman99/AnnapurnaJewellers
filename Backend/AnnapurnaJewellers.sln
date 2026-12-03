@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PaymentService", "PaymentSe
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CartService", "CartService\CartService.csproj", "{D0C84B50-1A1E-4B73-93E2-555555555555}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NotificationService", "NotificationService\NotificationService.csproj", "{D0C84B50-1A1E-4B73-93E2-666666666666}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -111,6 +113,18 @@ Global
 		{D0C84B50-1A1E-4B73-93E2-555555555555}.Release|x64.Build.0 = Release|Any CPU
 		{D0C84B50-1A1E-4B73-93E2-555555555555}.Release|x86.ActiveCfg = Release|Any CPU
 		{D0C84B50-1A1E-4B73-93E2-555555555555}.Release|x86.Build.0 = Release|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Debug|x64.Build.0 = Debug|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Debug|x86.Build.0 = Debug|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Release|x64.ActiveCfg = Release|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Release|x64.Build.0 = Release|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Release|x86.ActiveCfg = Release|Any CPU
+		{D0C84B50-1A1E-4B73-93E2-666666666666}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
