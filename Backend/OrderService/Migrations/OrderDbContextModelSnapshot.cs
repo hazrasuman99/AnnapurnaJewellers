@@ -942,6 +942,237 @@ namespace OrderService.Migrations
                     b.Navigation("Shipment");
                 });
 
+            // MOD-24: GoldScheme
+            modelBuilder.Entity("OrderService.Models.GoldScheme", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SchemeNumber")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("CustomerEmail")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("CustomerPhone")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<decimal>("MonthlyAmount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("DurationMonths")
+                        .HasDefaultValue(11)
+                        .HasColumnType("integer");
+
+                    b.Property<int>("BonusMonths")
+                        .HasDefaultValue(1)
+                        .HasColumnType("integer");
+
+                    b.Property<int>("DueDayOfMonth")
+                        .HasDefaultValue(1)
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("StartDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpectedEndDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("TotalPaid")
+                        .HasDefaultValue(0m)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("BonusAmount")
+                        .HasDefaultValue(0m)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("RedeemableAmount")
+                        .HasDefaultValue(0m)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("Status")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CancellationReason")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CancelledBy")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("MaturedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("InternalNotes")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AssignedTo")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SchemeNumber")
+                        .IsUnique()
+                        .HasDatabaseName("IX_GoldSchemes_SchemeNumber");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_GoldSchemes_UserId");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("IX_GoldSchemes_Status");
+
+                    b.ToTable("GoldSchemes");
+                });
+
+            // MOD-24: GoldSchemeInstalment
+            modelBuilder.Entity("OrderService.Models.GoldSchemeInstalment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("GoldSchemeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("InstalmentNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime>("DueDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Status")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PaymentReference")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PaymentMode")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GoldSchemeId")
+                        .HasDatabaseName("IX_GoldSchemeInstalments_GoldSchemeId");
+
+                    b.HasIndex("DueDate")
+                        .HasDatabaseName("IX_GoldSchemeInstalments_DueDate");
+
+                    b.HasIndex("GoldSchemeId", "InstalmentNumber")
+                        .IsUnique()
+                        .HasDatabaseName("IX_GoldSchemeInstalments_GoldSchemeId_Number");
+
+                    b.ToTable("GoldSchemeInstalments");
+                });
+
+            // MOD-24: GoldSchemeRedemption
+            modelBuilder.Entity("OrderService.Models.GoldSchemeRedemption", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("GoldSchemeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AmountRedeemed")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("RedeemedAt")
+                        .HasDefaultValueSql("timezone('utc', now())")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RedeemedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GoldSchemeId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_GoldSchemeRedemptions_GoldSchemeId");
+
+                    b.ToTable("GoldSchemeRedemptions");
+                });
+
+            // MOD-24: GoldScheme navigations
+            modelBuilder.Entity("OrderService.Models.GoldScheme", b =>
+                {
+                    b.Navigation("Instalments");
+                    b.Navigation("Redemption");
+                });
+
+            // MOD-24: GoldSchemeInstalment navigation
+            modelBuilder.Entity("OrderService.Models.GoldSchemeInstalment", b =>
+                {
+                    b.HasOne("OrderService.Models.GoldScheme", "GoldScheme")
+                        .WithMany("Instalments")
+                        .HasForeignKey("GoldSchemeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GoldScheme");
+                });
+
+            // MOD-24: GoldSchemeRedemption navigation
+            modelBuilder.Entity("OrderService.Models.GoldSchemeRedemption", b =>
+                {
+                    b.HasOne("OrderService.Models.GoldScheme", "GoldScheme")
+                        .WithOne("Redemption")
+                        .HasForeignKey("OrderService.Models.GoldSchemeRedemption", "GoldSchemeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GoldScheme");
+                });
+
 #pragma warning restore 612, 618
         }
     }

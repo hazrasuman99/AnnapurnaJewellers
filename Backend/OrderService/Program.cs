@@ -3703,6 +3703,361 @@ record ShiprocketWebhookPayload(
     string? EtaDate
 );
 
+// ════════════════════════════════════════════════════════════════════════════
+// MOD-24: Gold Savings Scheme
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── Admin: Create a new gold savings scheme ──────────────────────────────────
+app.MapPost("/api/admin/gold-schemes", async (
+    CreateGoldSchemeRequest body,
+    OrderDbContext db,
+    HttpContext ctx) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+
+    // Generate scheme number via sequence table
+    var schemeNumber = await GenerateGoldSchemeNumber(db);
+
+    var now       = DateTime.UtcNow;
+    var startDate = body.StartDate ?? now;
+    var endDate   = startDate.AddMonths(body.DurationMonths ?? 11);
+
+    var scheme = new GoldScheme
+    {
+        Id             = Guid.NewGuid(),
+        UserId         = body.UserId,
+        SchemeNumber   = schemeNumber,
+        CustomerName   = body.CustomerName,
+        CustomerEmail  = body.CustomerEmail,
+        CustomerPhone  = body.CustomerPhone,
+        MonthlyAmount  = body.MonthlyAmount,
+        DurationMonths = body.DurationMonths ?? 11,
+        BonusMonths    = body.BonusMonths ?? 1,
+        DueDayOfMonth  = body.DueDayOfMonth ?? 1,
+        StartDate      = startDate,
+        ExpectedEndDate= endDate,
+        Status         = GoldSchemeStatus.Active,
+        CreatedAt      = now,
+        UpdatedAt      = now,
+    };
+
+    // Pre-generate instalment schedule
+    for (int i = 1; i <= scheme.DurationMonths; i++)
+    {
+        var due = new DateTime(
+            startDate.AddMonths(i - 1).Year,
+            startDate.AddMonths(i - 1).Month,
+            Math.Min(scheme.DueDayOfMonth, DateTime.DaysInMonth(
+                startDate.AddMonths(i - 1).Year,
+                startDate.AddMonths(i - 1).Month)),
+            0, 0, 0, DateTimeKind.Utc);
+
+        scheme.Instalments.Add(new GoldSchemeInstalment
+        {
+            Id               = Guid.NewGuid(),
+            GoldSchemeId     = scheme.Id,
+            InstalmentNumber = i,
+            Amount           = scheme.MonthlyAmount,
+            DueDate          = due,
+            Status           = InstalmentStatus.Pending,
+            CreatedAt        = now,
+        });
+    }
+
+    // Add bonus instalment(s) as Bonus type
+    for (int i = 1; i <= scheme.BonusMonths; i++)
+    {
+        var bonusDue = endDate.AddMonths(i - 1);
+        scheme.Instalments.Add(new GoldSchemeInstalment
+        {
+            Id               = Guid.NewGuid(),
+            GoldSchemeId     = scheme.Id,
+            InstalmentNumber = scheme.DurationMonths + i,
+            Amount           = scheme.MonthlyAmount,
+            DueDate          = bonusDue,
+            Status           = InstalmentStatus.Bonus,
+            Notes            = "Merchant bonus instalment",
+            CreatedAt        = now,
+        });
+    }
+
+    db.GoldSchemes.Add(scheme);
+    await db.SaveChangesAsync();
+
+    return Results.Created($"/api/admin/gold-schemes/{scheme.Id}", scheme);
+}).RequireAuthorization("Admin");
+
+// ── Admin: List all schemes (with filters) ───────────────────────────────────
+app.MapGet("/api/admin/gold-schemes", async (
+    OrderDbContext db,
+    string? status,
+    int page = 1,
+    int pageSize = 20) =>
+{
+    var q = db.GoldSchemes
+        .Include(g => g.Instalments)
+        .AsQueryable();
+
+    if (!string.IsNullOrWhiteSpace(status) &&
+        Enum.TryParse<GoldSchemeStatus>(status, true, out var s))
+        q = q.Where(g => g.Status == s);
+
+    var total  = await q.CountAsync();
+    var items  = await q.OrderByDescending(g => g.CreatedAt)
+                        .Skip((page - 1) * pageSize)
+                        .Take(pageSize)
+                        .ToListAsync();
+
+    return Results.Ok(new { total, page, pageSize, items });
+}).RequireAuthorization("Admin");
+
+// ── Admin: Get single scheme ─────────────────────────────────────────────────
+app.MapGet("/api/admin/gold-schemes/{id:guid}", async (Guid id, OrderDbContext db) =>
+{
+    var scheme = await db.GoldSchemes
+        .Include(g => g.Instalments.OrderBy(i => i.InstalmentNumber))
+        .Include(g => g.Redemption)
+        .FirstOrDefaultAsync(g => g.Id == id);
+
+    return scheme is null ? Results.NotFound() : Results.Ok(scheme);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Record a paid instalment ─────────────────────────────────────────
+app.MapPost("/api/admin/gold-schemes/{id:guid}/instalments/{instalmentId:guid}/pay", async (
+    Guid id,
+    Guid instalmentId,
+    PayInstalmentRequest body,
+    OrderDbContext db) =>
+{
+    var scheme = await db.GoldSchemes
+        .Include(g => g.Instalments)
+        .FirstOrDefaultAsync(g => g.Id == id);
+    if (scheme is null) return Results.NotFound();
+
+    var instalment = scheme.Instalments.FirstOrDefault(i => i.Id == instalmentId);
+    if (instalment is null) return Results.NotFound();
+    if (instalment.Status == InstalmentStatus.Paid)
+        return Results.Conflict(new { error = "Instalment already paid." });
+
+    instalment.Status           = InstalmentStatus.Paid;
+    instalment.PaidAt           = DateTime.UtcNow;
+    instalment.PaymentReference = body.PaymentReference;
+    instalment.PaymentMode      = body.PaymentMode;
+    instalment.Notes            = body.Notes;
+
+    // Recompute totals (exclude Bonus type)
+    var paidInstalments = scheme.Instalments
+        .Where(i => i.Status == InstalmentStatus.Paid && i.Status != InstalmentStatus.Bonus)
+        .ToList();
+
+    scheme.TotalPaid = paidInstalments.Sum(i => i.Amount);
+    scheme.UpdatedAt = DateTime.UtcNow;
+
+    // Check if all customer instalments are paid → mature the scheme
+    var customerInstalments = scheme.Instalments
+        .Where(i => i.Status != InstalmentStatus.Bonus)
+        .ToList();
+
+    bool allPaid = customerInstalments.All(i =>
+        i.Status == InstalmentStatus.Paid || i.Status == InstalmentStatus.Waived);
+
+    if (allPaid && scheme.Status == GoldSchemeStatus.Active)
+    {
+        scheme.Status         = GoldSchemeStatus.Matured;
+        scheme.MaturedAt      = DateTime.UtcNow;
+        scheme.BonusAmount    = scheme.MonthlyAmount * scheme.BonusMonths;
+        scheme.RedeemableAmount = scheme.TotalPaid + scheme.BonusAmount;
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok(scheme);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Mark instalment missed / waived ───────────────────────────────────
+app.MapPatch("/api/admin/gold-schemes/{id:guid}/instalments/{instalmentId:guid}", async (
+    Guid id,
+    Guid instalmentId,
+    PatchInstalmentRequest body,
+    OrderDbContext db) =>
+{
+    var scheme = await db.GoldSchemes
+        .Include(g => g.Instalments)
+        .FirstOrDefaultAsync(g => g.Id == id);
+    if (scheme is null) return Results.NotFound();
+
+    var instalment = scheme.Instalments.FirstOrDefault(i => i.Id == instalmentId);
+    if (instalment is null) return Results.NotFound();
+
+    instalment.Status = body.Status;
+    instalment.Notes  = body.Notes ?? instalment.Notes;
+    scheme.UpdatedAt  = DateTime.UtcNow;
+
+    // Auto-default if too many missed
+    var missedCount = scheme.Instalments.Count(i => i.Status == InstalmentStatus.Missed);
+    if (missedCount >= 3 && scheme.Status == GoldSchemeStatus.Active)
+        scheme.Status = GoldSchemeStatus.Defaulted;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(instalment);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Redeem a matured scheme ───────────────────────────────────────────
+app.MapPost("/api/admin/gold-schemes/{id:guid}/redeem", async (
+    Guid id,
+    RedeemGoldSchemeRequest body,
+    OrderDbContext db,
+    HttpContext ctx) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+
+    var scheme = await db.GoldSchemes
+        .Include(g => g.Redemption)
+        .FirstOrDefaultAsync(g => g.Id == id);
+    if (scheme is null) return Results.NotFound();
+    if (scheme.Status != GoldSchemeStatus.Matured)
+        return Results.BadRequest(new { error = "Scheme is not matured yet." });
+    if (scheme.Redemption is not null)
+        return Results.Conflict(new { error = "Scheme already redeemed." });
+
+    var redemption = new GoldSchemeRedemption
+    {
+        Id             = Guid.NewGuid(),
+        GoldSchemeId   = id,
+        OrderId        = body.OrderId,
+        AmountRedeemed = body.AmountRedeemed ?? scheme.RedeemableAmount,
+        Notes          = body.Notes,
+        RedeemedBy     = adminId,
+        RedeemedAt     = DateTime.UtcNow,
+    };
+
+    db.GoldSchemeRedemptions.Add(redemption);
+    scheme.Status    = GoldSchemeStatus.Redeemed;
+    scheme.UpdatedAt = DateTime.UtcNow;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { scheme, redemption });
+}).RequireAuthorization("Admin");
+
+// ── Admin: Cancel a scheme ───────────────────────────────────────────────────
+app.MapPost("/api/admin/gold-schemes/{id:guid}/cancel", async (
+    Guid id,
+    CancelGoldSchemeRequest body,
+    OrderDbContext db,
+    HttpContext ctx) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+
+    var scheme = await db.GoldSchemes.FindAsync(id);
+    if (scheme is null) return Results.NotFound();
+    if (scheme.Status is GoldSchemeStatus.Redeemed or GoldSchemeStatus.Cancelled)
+        return Results.Conflict(new { error = $"Scheme is already {scheme.Status}." });
+
+    scheme.Status             = GoldSchemeStatus.Cancelled;
+    scheme.CancellationReason = body.Reason;
+    scheme.CancelledAt        = DateTime.UtcNow;
+    scheme.CancelledBy        = adminId;
+    scheme.UpdatedAt          = DateTime.UtcNow;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(scheme);
+}).RequireAuthorization("Admin");
+
+// ── Admin: Stats ─────────────────────────────────────────────────────────────
+app.MapGet("/api/admin/gold-schemes/stats", async (OrderDbContext db) =>
+{
+    var byStatus = await db.GoldSchemes
+        .GroupBy(g => g.Status)
+        .Select(g => new { Status = g.Key.ToString(), Count = g.Count() })
+        .ToListAsync();
+
+    var totalCollected = await db.GoldSchemes
+        .SumAsync(g => g.TotalPaid);
+
+    var totalRedeemable = await db.GoldSchemes
+        .Where(g => g.Status == GoldSchemeStatus.Matured)
+        .SumAsync(g => g.RedeemableAmount);
+
+    var dueSoon = await db.GoldSchemeInstalments
+        .Where(i => i.Status == InstalmentStatus.Pending
+                 && i.DueDate <= DateTime.UtcNow.AddDays(7))
+        .CountAsync();
+
+    return Results.Ok(new { byStatus, totalCollected, totalRedeemable, dueSoon });
+}).RequireAuthorization("Admin");
+
+// ── Customer: Get own gold schemes ───────────────────────────────────────────
+app.MapGet("/api/gold-schemes", async (OrderDbContext db, HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var schemes = await db.GoldSchemes
+        .Include(g => g.Instalments.OrderBy(i => i.InstalmentNumber))
+        .Include(g => g.Redemption)
+        .Where(g => g.UserId == userId)
+        .OrderByDescending(g => g.CreatedAt)
+        .ToListAsync();
+
+    return Results.Ok(schemes);
+}).RequireAuthorization();
+
+// ── Customer: Get single gold scheme ────────────────────────────────────────
+app.MapGet("/api/gold-schemes/{id:guid}", async (
+    Guid id, OrderDbContext db, HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var scheme = await db.GoldSchemes
+        .Include(g => g.Instalments.OrderBy(i => i.InstalmentNumber))
+        .Include(g => g.Redemption)
+        .FirstOrDefaultAsync(g => g.Id == id && g.UserId == userId);
+
+    return scheme is null ? Results.NotFound() : Results.Ok(scheme);
+}).RequireAuthorization();
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+static async Task<string> GenerateGoldSchemeNumber(OrderDbContext db)
+{
+    var year = DateTime.UtcNow.Year;
+    var seq  = await db.OrderSequenceNumbers.FindAsync(year * 10 + 2); // key: year*10+2 for GS
+    if (seq is null)
+    {
+        seq = new OrderSequenceNumber { Year = year * 10 + 2, LastSequence = 0 };
+        db.OrderSequenceNumbers.Add(seq);
+    }
+    seq.LastSequence++;
+    await db.SaveChangesAsync();
+    return $"GS-{year}-{seq.LastSequence:D5}";
+}
+
+// ── MOD-24 request records ────────────────────────────────────────────────────
+record CreateGoldSchemeRequest(
+    Guid    UserId,
+    string  CustomerName,
+    string  CustomerEmail,
+    string  CustomerPhone,
+    decimal MonthlyAmount,
+    int?    DurationMonths,
+    int?    BonusMonths,
+    int?    DueDayOfMonth,
+    DateTime? StartDate
+);
+
+record PayInstalmentRequest(
+    string? PaymentReference,
+    string? PaymentMode,
+    string? Notes
+);
+
+record PatchInstalmentRequest(InstalmentStatus Status, string? Notes);
+
+record RedeemGoldSchemeRequest(
+    Guid?   OrderId,
+    decimal? AmountRedeemed,
+    string? Notes
+);
+
+record CancelGoldSchemeRequest(string Reason);
+
 app.Run();
 
 // ── Coupon evaluation helper (shared by validate + checkout) ─────────────────

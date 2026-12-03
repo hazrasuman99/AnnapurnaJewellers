@@ -32,6 +32,11 @@ namespace OrderService.Data
         public DbSet<Shipment> Shipments => Set<Shipment>();
         public DbSet<ShipmentTrackingEvent> ShipmentTrackingEvents => Set<ShipmentTrackingEvent>();
 
+        // MOD-24: Gold Savings Scheme
+        public DbSet<GoldScheme> GoldSchemes => Set<GoldScheme>();
+        public DbSet<GoldSchemeInstalment> GoldSchemeInstalments => Set<GoldSchemeInstalment>();
+        public DbSet<GoldSchemeRedemption> GoldSchemeRedemptions => Set<GoldSchemeRedemption>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyConfiguration(new OrderConfiguration());
@@ -124,6 +129,61 @@ namespace OrderService.Data
                  .HasDatabaseName("IX_ShipmentTrackingEvents_ShipmentId_OccurredAt");
                 b.Property(e => e.Status).HasConversion<int>();
                 b.Property(e => e.ReceivedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-24: GoldScheme ──────────────────────────────────────────
+            modelBuilder.Entity<GoldScheme>(b =>
+            {
+                b.ToTable("GoldSchemes");
+                b.HasKey(g => g.Id);
+                b.Property(g => g.SchemeNumber).IsRequired().HasMaxLength(30);
+                b.HasIndex(g => g.SchemeNumber).IsUnique().HasDatabaseName("IX_GoldSchemes_SchemeNumber");
+                b.HasIndex(g => g.UserId).HasDatabaseName("IX_GoldSchemes_UserId");
+                b.HasIndex(g => g.Status).HasDatabaseName("IX_GoldSchemes_Status");
+                b.Property(g => g.CustomerName).IsRequired().HasMaxLength(200);
+                b.Property(g => g.CustomerEmail).IsRequired().HasMaxLength(200);
+                b.Property(g => g.CustomerPhone).IsRequired().HasMaxLength(20);
+                b.Property(g => g.MonthlyAmount).HasColumnType("numeric(18,2)");
+                b.Property(g => g.TotalPaid).HasColumnType("numeric(18,2)").HasDefaultValue(0m);
+                b.Property(g => g.BonusAmount).HasColumnType("numeric(18,2)").HasDefaultValue(0m);
+                b.Property(g => g.RedeemableAmount).HasColumnType("numeric(18,2)").HasDefaultValue(0m);
+                b.Property(g => g.Status).HasConversion<int>().HasDefaultValue(GoldSchemeStatus.Active);
+                b.Property(g => g.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+                b.Property(g => g.UpdatedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-24: GoldSchemeInstalment ────────────────────────────────
+            modelBuilder.Entity<GoldSchemeInstalment>(b =>
+            {
+                b.ToTable("GoldSchemeInstalments");
+                b.HasKey(i => i.Id);
+                b.HasOne(i => i.GoldScheme)
+                 .WithMany(g => g.Instalments)
+                 .HasForeignKey(i => i.GoldSchemeId)
+                 .OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(i => i.GoldSchemeId).HasDatabaseName("IX_GoldSchemeInstalments_GoldSchemeId");
+                b.HasIndex(i => new { i.GoldSchemeId, i.InstalmentNumber })
+                 .IsUnique().HasDatabaseName("IX_GoldSchemeInstalments_GoldSchemeId_Number");
+                b.HasIndex(i => i.DueDate).HasDatabaseName("IX_GoldSchemeInstalments_DueDate");
+                b.Property(i => i.Amount).HasColumnType("numeric(18,2)");
+                b.Property(i => i.Status).HasConversion<int>().HasDefaultValue(InstalmentStatus.Pending);
+                b.Property(i => i.PaymentMode).HasMaxLength(50);
+                b.Property(i => i.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+            });
+
+            // ── MOD-24: GoldSchemeRedemption ────────────────────────────────
+            modelBuilder.Entity<GoldSchemeRedemption>(b =>
+            {
+                b.ToTable("GoldSchemeRedemptions");
+                b.HasKey(r => r.Id);
+                b.HasOne(r => r.GoldScheme)
+                 .WithOne(g => g.Redemption)
+                 .HasForeignKey<GoldSchemeRedemption>(r => r.GoldSchemeId)
+                 .OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(r => r.GoldSchemeId).IsUnique().HasDatabaseName("IX_GoldSchemeRedemptions_GoldSchemeId");
+                b.Property(r => r.AmountRedeemed).HasColumnType("numeric(18,2)");
+                b.Property(r => r.RedeemedBy).IsRequired().HasMaxLength(256);
+                b.Property(r => r.RedeemedAt).HasDefaultValueSql("timezone('utc', now())");
             });
 
             // ── MOD-21: CustomOrderRequest ──────────────────────────────────
