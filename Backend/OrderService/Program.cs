@@ -649,7 +649,7 @@ app.MapGet("/api/orders/{orderId}/invoice", async (
     var allowedStatuses = new[]
     {
         OrderStatus.Paid, OrderStatus.Processing,
-        OrderStatus.Shipped, OrderStatus.Delivered, OrderStatus.InTransit
+        OrderStatus.Shipped, OrderStatus.OutForDelivery, OrderStatus.Delivered
     };
 
     if (!allowedStatuses.Contains(order.Status))
@@ -749,8 +749,8 @@ app.MapGet("/api/internal/orders/{orderId:guid}/payable", async (
     var order = await db.Orders
         .Where(o =>
             o.Id == orderId &&
-            (o.Status == OrderStatus.Created ||
-             o.Status == OrderStatus.PaymentPending))
+            (o.Status == OrderStatus.PaymentPending ||
+             o.Status == OrderStatus.VerificationPending))
         .Select(o => new
         {
             o.Id,
@@ -955,6 +955,19 @@ app.MapPost("/api/admin/orders/{orderId:guid}/status", async (
 
     var oldStatus = order.Status;
     order.Status = dto.NewStatus;
+
+    // PRD FR-10-21: record status history (immutable audit trail)
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = dto.NewStatus,
+        ChangedBy  = user.FindFirstValue(ClaimTypes.Email) ?? "admin",
+        Note       = dto.Note,
+        ChangedAt  = DateTime.UtcNow
+    });
+
     await db.SaveChangesAsync();
 
     // 📧 Status-change emails for customer-facing milestones
@@ -1449,36 +1462,70 @@ app.MapPost("/api/checkout/place-order", async (
         return Results.BadRequest(new { error = "No items in checkout session." });
 
     // ── Build order items from the validated (locked) prices ─────────────────
-    var orderItems = validatedItems.Select(i => new OrderItem
+    var now = DateTime.UtcNow;
+    var orderItems = validatedItems.Select(i =>
     {
-        Id          = Guid.NewGuid(),
-        ProductId   = i.ProductVariantId,
-        ProductName = i.ProductName,
-        JewelleryType = i.PurityName,
-        MetalType   = "",           // enriched from product snapshot in future
-        MetalWeight = 0m,           // snapshot — OrderService doesn't re-call ProductService here
-        MetalRate   = 0m,
-        MakingCharge= 0m,
-        HsnCode     = "7113",       // default; will be from variant snapshot
-        SacCode     = "9988",
-        Quantity    = i.Quantity,
-        ItemTotal   = i.LineTotal
+        // Build immutable price snapshot (FR-10-02)
+        var snapshot = new PriceSnapshot
+        {
+            MetalType     = i.PurityName,
+            SubTotal      = i.LineTotal,
+            GstMetalAmount  = i.GstMetal,
+            GstMakingAmount = i.GstMaking,
+            TotalGst      = i.TotalGst,
+            TotalPaid     = i.LineTotal + i.TotalGst,
+            HsnCode       = "7113",
+            SnapshotAt    = now
+        };
+        return new OrderItem
+        {
+            Id              = Guid.NewGuid(),
+            ProductId       = i.ProductVariantId,
+            ProductName     = i.ProductName,
+            JewelleryType   = i.PurityName,
+            MetalType       = "",
+            MetalWeight     = 0m,
+            MetalRate       = 0m,
+            MakingCharge    = 0m,
+            HsnCode         = "7113",
+            SacCode         = "9988",
+            Quantity        = i.Quantity,
+            ItemTotal       = i.LineTotal,
+            PriceSnapshotJson = System.Text.Json.JsonSerializer.Serialize(snapshot),
+            ReturnWindowDays  = 7,
+            IsMadeToOrder     = false
+        };
     }).ToList();
 
     var paymentMethod = req.PaymentMethodOverride ?? session.PaymentMethod;
     var isCod         = paymentMethod.Equals("COD", StringComparison.OrdinalIgnoreCase);
 
-    // High-value orders (≥ ₹75,000) need confirmation before payment
-    var requiresConfirmation = session.GrandTotal >= 75_000m;
+    // PRD FR-10-10: ≥₹2L → VerificationPending (high-value manual review)
+    // PRD MOD-08: ≥₹75k → RequiresConfirmation (design/custom review)
+    var isHighValue          = session.GrandTotal >= 200_000m;
+    var requiresConfirmation = !isCod && session.GrandTotal >= 75_000m;
 
     var status = isCod
         ? OrderStatus.PendingCODConfirmation
-        : requiresConfirmation
-            ? OrderStatus.PendingConfirmation
-            : OrderStatus.PaymentPending;
+        : isHighValue
+            ? OrderStatus.VerificationPending
+            : requiresConfirmation
+                ? OrderStatus.PendingConfirmation
+                : OrderStatus.PaymentPending;
 
     var customerEmail = user.FindFirstValue(ClaimTypes.Email) ?? "";
     var customerName  = user.FindFirstValue(ClaimTypes.Name)  ?? "Customer";
+
+    // ── ANJ-YYYY-NNNNN order number (FR-10-04) ───────────────────────────────
+    var year = now.Year;
+    var seqRow = await db.OrderSequenceNumbers.FindAsync(year);
+    if (seqRow == null)
+    {
+        seqRow = new OrderSequenceNumber { Year = year, LastSequence = 0 };
+        db.OrderSequenceNumbers.Add(seqRow);
+    }
+    seqRow.LastSequence += 1;
+    var orderNumber = $"ANJ-{year}-{seqRow.LastSequence:D5}";
 
     var order = new Order
     {
@@ -1486,26 +1533,38 @@ app.MapPost("/api/checkout/place-order", async (
         UserId        = userId,
         CustomerEmail = customerEmail,
         CustomerName  = customerName,
-        OrderNumber   = $"ORD-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}",
+        OrderNumber   = orderNumber,
         Status        = status,
         SubTotal      = session.SubTotal,
         TaxAmount     = session.TotalGst,
         DiscountAmount= 0m,
         TotalAmount   = session.GrandTotal,
-        CreatedAt     = DateTime.UtcNow,
+        CreatedAt     = now,
         Items         = orderItems,
         ShippingAddress = await db.CopyAddressSnapshot(session.ShippingAddressId),
         BillingAddress  = await db.CopyAddressSnapshot(session.BillingAddressId),
-        PaymentInitiatedAt = isCod || requiresConfirmation ? null : DateTime.UtcNow,
-        PaymentExpiresAt   = isCod || requiresConfirmation
-            ? null : DateTime.UtcNow.AddMinutes(15),
-        PromisedDeliveryFrom    = DateTime.UtcNow.AddDays(5),
-        PromisedDeliveryTo      = DateTime.UtcNow.AddDays(10),
+        PaymentInitiatedAt = isCod || requiresConfirmation || isHighValue ? null : now,
+        PaymentExpiresAt   = isCod || requiresConfirmation || isHighValue
+            ? null : now.AddMinutes(15),
+        PromisedDeliveryFrom    = now.AddDays(5),
+        PromisedDeliveryTo      = now.AddDays(10),
         PromiseBasis            = OrderService.Data.Enums.OrderPromiseBasis.ReadyStock,
-        PromiseCalculatedAt     = DateTime.UtcNow
+        PromiseCalculatedAt     = now
     };
 
     db.Orders.Add(order);
+
+    // ── Initial status history entry (FR-10-21) ──────────────────────────────
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = status,       // same as ToStatus — initial creation
+        ToStatus   = status,
+        ChangedBy  = "SYSTEM",
+        Note       = "Order placed via checkout",
+        ChangedAt  = now
+    });
 
     // ── Consume the checkout session (single-use) ────────────────────────────
     session.IsUsed  = true;
@@ -1521,12 +1580,14 @@ app.MapPost("/api/checkout/place-order", async (
         OrderNumber          = order.OrderNumber,
         TotalAmount          = order.TotalAmount,
         Status               = order.Status.ToString(),
-        RequiresConfirmation = requiresConfirmation,
+        RequiresConfirmation = requiresConfirmation || isHighValue,
         PaymentExpiresAt     = order.PaymentExpiresAt,
         IsCod                = isCod,
-        ConfirmationMessage  = requiresConfirmation
-            ? "Your order is high-value. Our team will confirm it within 24 hours before payment is collected."
-            : null
+        ConfirmationMessage  = isHighValue
+            ? "Your order is above ₹2,00,000. It requires verification by our team before payment can be collected."
+            : requiresConfirmation
+                ? "Your order is high-value. Our team will confirm it within 24 hours before payment is collected."
+                : null
     });
 })
 .RequireAuthorization()
@@ -1571,7 +1632,286 @@ app.MapGet("/api/checkout/session/{sessionId:guid}", async (
 .WithTags("Checkout")
 .WithSummary("Poll checkout session status and remaining time");
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-10 CUSTOMER: Cancel order (FR-10-18)
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/orders/{orderId:guid}/cancel", async (
+    Guid orderId,
+    CancelOrderRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IOrderEmailService emailService
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == userId);
+
+    if (order == null)
+        return Results.NotFound();
+
+    // Only cancellable in early stages
+    var cancellableStatuses = new[]
+    {
+        OrderStatus.PaymentPending, OrderStatus.VerificationPending,
+        OrderStatus.Confirmed, OrderStatus.Processing
+    };
+    if (!cancellableStatuses.Contains(order.Status))
+        return Results.BadRequest(new { error = "ORDER_NOT_CANCELLABLE",
+            message = $"Orders in '{order.Status}' status cannot be cancelled." });
+
+    var oldStatus = order.Status;
+    order.Status             = OrderStatus.Cancelled;
+    order.CancellationReason = req.Reason?.Trim();
+    order.CancelledAt        = DateTime.UtcNow;
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.Cancelled,
+        ChangedBy  = "CUSTOMER",
+        Note       = req.Reason,
+        ChangedAt  = DateTime.UtcNow
+    });
+
+    await db.SaveChangesAsync();
+
+    _ = emailService.SendCancelledAsync(order, order.CustomerEmail, order.CustomerName);
+
+    return Results.Ok(new { message = "Order cancelled successfully." });
+})
+.RequireAuthorization()
+.WithTags("Orders")
+.WithSummary("MOD-10: Customer cancels order (pre-dispatch only)");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-10 CUSTOMER: Return request (FR-10-18)
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/orders/{orderId:guid}/return", async (
+    Guid orderId,
+    ReturnOrderRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == userId);
+
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.Delivered)
+        return Results.BadRequest(new { error = "RETURN_NOT_ELIGIBLE",
+            message = "Returns can only be requested for delivered orders." });
+
+    // Check any item is MTO — entire order becomes non-returnable if all are MTO
+    if (order.Items.All(i => i.IsMadeToOrder))
+        return Results.BadRequest(new { error = "RETURN_NOT_ELIGIBLE",
+            message = "Made-to-order items are not eligible for return." });
+
+    // Check 7-day return window
+    if (!order.DeliveredAt.HasValue)
+        return Results.BadRequest(new { error = "RETURN_NOT_ELIGIBLE",
+            message = "Delivery date not recorded — please contact support." });
+
+    var maxReturnWindow = order.Items
+        .Where(i => !i.IsMadeToOrder)
+        .Max(i => i.ReturnWindowDays);
+    var returnDeadline = order.DeliveredAt.Value.AddDays(maxReturnWindow);
+
+    if (DateTime.UtcNow > returnDeadline)
+        return Results.BadRequest(new { error = "RETURN_WINDOW_EXPIRED",
+            message = $"Return window ({maxReturnWindow} days) has expired." });
+
+    var oldStatus = order.Status;
+    order.Status             = OrderStatus.ReturnRequested;
+    order.CancellationReason = req.Reason?.Trim();
+    order.CancelledAt        = DateTime.UtcNow;
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.ReturnRequested,
+        ChangedBy  = "CUSTOMER",
+        Note       = req.Reason,
+        ChangedAt  = DateTime.UtcNow
+    });
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { message = "Return request submitted. Our team will contact you within 24 hours." });
+})
+.RequireAuthorization()
+.WithTags("Orders")
+.WithSummary("MOD-10: Customer requests return (Delivered + within window + not MTO)");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-10 CUSTOMER: Order status history (FR-10-21)
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapGet("/api/orders/{orderId:guid}/history", async (
+    Guid orderId,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var orderExists = await db.Orders
+        .AnyAsync(o => o.Id == orderId && o.UserId == userId);
+
+    if (!orderExists)
+        return Results.NotFound();
+
+    var history = await db.OrderStatusHistories
+        .Where(h => h.OrderId == orderId)
+        .OrderBy(h => h.ChangedAt)
+        .Select(h => new
+        {
+            fromStatus = h.FromStatus.ToString(),
+            toStatus   = h.ToStatus.ToString(),
+            changedBy  = h.ChangedBy,
+            note       = h.Note,
+            changedAt  = h.ChangedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(history);
+})
+.RequireAuthorization()
+.WithTags("Orders")
+.WithSummary("MOD-10: Get order status history (customer)");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-10 ADMIN: Update shipping details (FR-10-16) → transitions to Shipped
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPut("/api/admin/orders/{orderId:guid}/shipping", async (
+    Guid orderId,
+    UpdateShippingRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IOrderEmailService emailService
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    if (string.IsNullOrWhiteSpace(req.CourierName))
+        return Results.BadRequest(new { error = "CourierName is required." });
+
+    if (string.IsNullOrWhiteSpace(req.TrackingId))
+        return Results.BadRequest(new { error = "TrackingId is required." });
+
+    var order = await db.Orders
+        .Include(o => o.Items)
+        .FirstOrDefaultAsync(o => o.Id == orderId);
+
+    if (order == null)
+        return Results.NotFound();
+
+    if (order.Status != OrderStatus.ReadyToShip)
+        return Results.BadRequest(new { error = "INVALID_STATUS",
+            message = "Only 'ReadyToShip' orders can be shipped. Update order status first." });
+
+    var oldStatus = order.Status;
+    var shippedAt = DateTime.UtcNow;
+
+    order.CourierName           = req.CourierName.Trim();
+    order.TrackingId            = req.TrackingId.Trim();
+    order.TrackingUrl           = req.TrackingUrl?.Trim();
+    order.EstimatedDeliveryDate = req.EstimatedDeliveryDate;
+    order.ShippedAt             = shippedAt;
+    order.Status                = OrderStatus.Shipped;
+
+    db.OrderStatusHistories.Add(new OrderStatusHistory
+    {
+        Id         = Guid.NewGuid(),
+        OrderId    = order.Id,
+        FromStatus = oldStatus,
+        ToStatus   = OrderStatus.Shipped,
+        ChangedBy  = user.FindFirstValue(ClaimTypes.Email) ?? "admin",
+        Note       = $"Shipped via {req.CourierName}, AWB: {req.TrackingId}",
+        ChangedAt  = shippedAt
+    });
+
+    await db.SaveChangesAsync();
+
+    _ = emailService.SendShippedAsync(order, order.CustomerEmail, order.CustomerName);
+
+    return Results.Ok(new
+    {
+        orderId     = order.Id,
+        orderNumber = order.OrderNumber,
+        status      = order.Status.ToString(),
+        courierName = order.CourierName,
+        trackingId  = order.TrackingId,
+        trackingUrl = order.TrackingUrl,
+        shippedAt   = order.ShippedAt,
+        estimatedDeliveryDate = order.EstimatedDeliveryDate
+    });
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-10: Admin updates shipping details → transitions ReadyToShip → Shipped");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-10 ADMIN: Get order status history
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapGet("/api/admin/orders/{orderId:guid}/history", async (
+    Guid orderId,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.IsInRole("Admin"))
+        return Results.Forbid();
+
+    var history = await db.OrderStatusHistories
+        .Where(h => h.OrderId == orderId)
+        .OrderBy(h => h.ChangedAt)
+        .Select(h => new
+        {
+            fromStatus = h.FromStatus.ToString(),
+            toStatus   = h.ToStatus.ToString(),
+            changedBy  = h.ChangedBy,
+            note       = h.Note,
+            changedAt  = h.ChangedAt
+        })
+        .ToListAsync();
+
+    return Results.Ok(history);
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"))
+.WithTags("Admin")
+.WithSummary("MOD-10: Admin gets full order status history");
+
 app.Run();
+
+record CancelOrderRequest(string? Reason);
+record ReturnOrderRequest(string? Reason);
+record UpdateShippingRequest(
+    string CourierName,
+    string TrackingId,
+    string? TrackingUrl,
+    DateTime? EstimatedDeliveryDate
+);
 
 record ValidateOrderPriceRequest(
     List<ValidateOrderItemDto> Items

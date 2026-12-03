@@ -45,6 +45,30 @@ namespace OrderService.Migrations
                     b.Property<bool>("IsPaymentExpired")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("CancellationReason")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CourierName")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("DeliveredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EstimatedDeliveryDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ShippedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TrackingId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TrackingUrl")
+                        .HasColumnType("text");
+
                     b.Property<string>("OrderNumber")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -148,6 +172,10 @@ namespace OrderService.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("IsMadeToOrder")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean");
+
                     b.Property<decimal>("ItemTotal")
                         .HasColumnType("numeric");
 
@@ -171,6 +199,11 @@ namespace OrderService.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("PriceSnapshotJson")
+                        .IsRequired()
+                        .HasDefaultValue("{}")
+                        .HasColumnType("text");
+
                     b.Property<Guid>("ProductId")
                         .HasColumnType("uuid");
 
@@ -179,6 +212,10 @@ namespace OrderService.Migrations
                         .HasColumnType("text");
 
                     b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ReturnWindowDays")
+                        .HasDefaultValue(7)
                         .HasColumnType("integer");
 
                     b.Property<string>("SacCode")
@@ -351,6 +388,7 @@ namespace OrderService.Migrations
             modelBuilder.Entity("OrderService.Models.Order", b =>
                 {
                     b.Navigation("Items");
+                    b.Navigation("StatusHistory");
                 });
 
             modelBuilder.Entity("OrderService.Models.CheckoutSession", b =>
@@ -415,6 +453,66 @@ namespace OrderService.Migrations
                         .HasDatabaseName("IX_CheckoutSessions_ExpiresAt");
 
                     b.ToTable("CheckoutSessions");
+                });
+
+            modelBuilder.Entity("OrderService.Models.OrderStatusHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("FromStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ToStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId")
+                        .HasDatabaseName("IX_OrderStatusHistories_OrderId");
+
+                    b.ToTable("OrderStatusHistories");
+                });
+
+            modelBuilder.Entity("OrderService.Models.OrderSequenceNumber", b =>
+                {
+                    b.Property<int>("Year")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LastSequence")
+                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.HasKey("Year");
+
+                    b.ToTable("OrderSequenceNumbers");
+                });
+
+            modelBuilder.Entity("OrderService.Models.OrderStatusHistory", b =>
+                {
+                    b.HasOne("OrderService.Models.Order", "Order")
+                        .WithMany("StatusHistory")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
                 });
 #pragma warning restore 612, 618
         }

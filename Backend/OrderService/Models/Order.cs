@@ -2,6 +2,9 @@
 
 namespace OrderService.Models;
 
+// Forward-declare to avoid circular using
+// OrderStatusHistory is in the same namespace
+
 public class Order
 {
     public Guid Id { get; set; }
@@ -46,7 +49,34 @@ public class Order
 
     public DateTime CreatedAt { get; set; }
 
+    // ── Shipping Details (MOD-10 FR-10-16) ──────────────────────────────────
+    /// <summary>Courier company name e.g. "Blue Dart", "DTDC".</summary>
+    public string? CourierName { get; set; }
+
+    /// <summary>Tracking ID / AWB number entered by admin.</summary>
+    public string? TrackingId { get; set; }
+
+    /// <summary>Courier's tracking URL (optional — admin may paste it).</summary>
+    public string? TrackingUrl { get; set; }
+
+    /// <summary>Estimated delivery date communicated to customer.</summary>
+    public DateTime? EstimatedDeliveryDate { get; set; }
+
+    /// <summary>When the order was handed to the courier.</summary>
+    public DateTime? ShippedAt { get; set; }
+
+    /// <summary>When the customer confirmed delivery.</summary>
+    public DateTime? DeliveredAt { get; set; }
+
+    // ── Return / Cancellation (MOD-10 FR-10-18) ──────────────────────────────
+    /// <summary>Reason provided when customer cancels or requests return.</summary>
+    public string? CancellationReason { get; set; }
+
+    /// <summary>When the cancellation or return request was made.</summary>
+    public DateTime? CancelledAt { get; set; }
+
     // Navigation
     public ICollection<OrderItem> Items { get; set; } = new List<OrderItem>();
     public ICollection<OrderAdminNote> AdminNotes { get; set; } = new List<OrderAdminNote>();
+    public ICollection<OrderStatusHistory> StatusHistory { get; set; } = new List<OrderStatusHistory>();
 }

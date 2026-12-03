@@ -2,42 +2,43 @@
 
 namespace OrderService.Services
 {
+    /// <summary>
+    /// PRD MOD-10 FR-10-10: Valid status transitions for the 14-status lifecycle.
+    /// Only admin transitions are validated here; customer cancel/return
+    /// endpoints enforce their own rules directly.
+    /// </summary>
     public static class OrderStatusTransitionValidator
     {
-        // Statuses admin can always cancel from (unless already terminal)
-        private static readonly HashSet<OrderStatus> CancellableStatuses = new()
+        private static readonly Dictionary<OrderStatus, OrderStatus[]> Allowed = new()
         {
-            OrderStatus.Created,
-            OrderStatus.PendingConfirmation,
-            OrderStatus.PendingCODConfirmation,
-            OrderStatus.PaymentPending,
-            OrderStatus.PaymentFailed,
-            OrderStatus.Processing,   // admin may cancel before dispatch
+            // ── Payment → verification / fulfillment ──────────────────────────
+            { OrderStatus.PaymentPending,       [ OrderStatus.Confirmed, OrderStatus.PaymentFailed, OrderStatus.Cancelled ] },
+            { OrderStatus.VerificationPending,  [ OrderStatus.Confirmed, OrderStatus.Cancelled ] },  // ≥₹2L manual review
+            { OrderStatus.PaymentFailed,        [ OrderStatus.PaymentPending, OrderStatus.Cancelled ] },
+
+            // ── Fulfillment ───────────────────────────────────────────────────
+            { OrderStatus.Confirmed,            [ OrderStatus.Processing, OrderStatus.Cancelled ] },
+            { OrderStatus.Processing,           [ OrderStatus.ReadyToShip, OrderStatus.Cancelled ] },
+            { OrderStatus.ReadyToShip,          [ OrderStatus.Shipped ] },   // shipping endpoint handles this
+            { OrderStatus.Shipped,              [ OrderStatus.OutForDelivery, OrderStatus.Delivered ] },
+            { OrderStatus.OutForDelivery,       [ OrderStatus.Delivered ] },
+
+            // ── Returns / refund ──────────────────────────────────────────────
+            { OrderStatus.Delivered,            [ OrderStatus.ReturnRequested ] },
+            { OrderStatus.ReturnRequested,      [ OrderStatus.ReturnApproved, OrderStatus.Confirmed ] }, // Confirmed = admin rejects return
+            { OrderStatus.ReturnApproved,       [ OrderStatus.ReturnPicked ] },
+            { OrderStatus.ReturnPicked,         [ OrderStatus.RefundInitiated ] },
+            { OrderStatus.RefundInitiated,      [ OrderStatus.Refunded ] },
+
+            // ── Terminal ──────────────────────────────────────────────────────
+            { OrderStatus.Refunded,             [] },
+            { OrderStatus.Cancelled,            [] },
+
+            // ── Legacy / COD (backward compat) ───────────────────────────────
+            { OrderStatus.PendingCODConfirmation, [ OrderStatus.Confirmed, OrderStatus.Cancelled ] },
+            { OrderStatus.PendingConfirmation,    [ OrderStatus.PaymentPending, OrderStatus.Cancelled ] },
+            { OrderStatus.Paid,                   [ OrderStatus.Processing, OrderStatus.Cancelled ] },  // legacy Paid status
         };
-
-        private static readonly Dictionary<OrderStatus, OrderStatus[]> Allowed =
-            new()
-            {
-                // ── Standard online flow ──────────────────────────────────────
-                { OrderStatus.PaymentPending,          new[] { OrderStatus.Paid, OrderStatus.PaymentFailed, OrderStatus.Cancelled } },
-                { OrderStatus.PaymentFailed,           new[] { OrderStatus.PaymentPending, OrderStatus.Cancelled } },   // payment retry
-                { OrderStatus.Paid,                    new[] { OrderStatus.Processing, OrderStatus.Cancelled } },
-                { OrderStatus.Processing,              new[] { OrderStatus.Shipped, OrderStatus.Cancelled } },
-                { OrderStatus.Shipped,                 new[] { OrderStatus.Delivered } },
-
-                // ── COD flow ─────────────────────────────────────────────────
-                // Admin calls to confirm COD → moves to Processing
-                { OrderStatus.PendingCODConfirmation,  new[] { OrderStatus.Processing, OrderStatus.Cancelled } },
-
-                // ── Design-confirmation flow ──────────────────────────────────
-                // Admin confirms design → customer gets payment link
-                { OrderStatus.PendingConfirmation,     new[] { OrderStatus.PaymentPending, OrderStatus.Cancelled } },
-
-                // ── Refund ───────────────────────────────────────────────────
-                { OrderStatus.Refunded,                Array.Empty<OrderStatus>() }, // terminal
-                { OrderStatus.Delivered,               Array.Empty<OrderStatus>() }, // terminal
-                { OrderStatus.Cancelled,               Array.Empty<OrderStatus>() }, // terminal
-            };
 
         public static bool CanTransition(OrderStatus from, OrderStatus to)
         {

@@ -37,6 +37,20 @@ public class OrderItem
     // Final price for THIS LINE (qty included)
     public decimal ItemTotal { get; set; }
 
+    // ── Immutable Price Snapshot (MOD-10 FR-10-02) ───────────────────────────
+    /// <summary>
+    /// Full price breakdown as JSON — stored once at order creation.
+    /// MUST NEVER be modified after the order is placed.
+    /// </summary>
+    public string PriceSnapshotJson { get; set; } = "{}";
+
+    // ── Return eligibility (MOD-10 FR-10-18) ────────────────────────────────
+    /// <summary>Return window in days (default 7; 0 for MTO items).</summary>
+    public int ReturnWindowDays { get; set; } = 7;
+
+    /// <summary>Made-to-order items are NOT eligible for return.</summary>
+    public bool IsMadeToOrder { get; set; } = false;
+
     // Navigation
     public Order Order { get; set; } = null!;
 }
