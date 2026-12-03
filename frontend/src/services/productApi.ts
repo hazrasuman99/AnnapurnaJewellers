@@ -10,6 +10,26 @@ export type ProductListItem = {
   startingPrice: number;
 };
 
+export type VariantDiamond = {
+  id: string;
+  shape: string;
+  caratWeight: number;
+  cut: string;
+  colour: string;
+  clarity: string;
+  certificateNumber?: string;
+  pieces: number;
+};
+
+export type VariantGemstone = {
+  id: string;
+  stoneType: string;
+  caratWeight: number;
+  colour: string;
+  quality: string;
+  pieces: number;
+};
+
 export type ProductVariant = {
   variantId: string;
   metalName: string;
@@ -18,6 +38,16 @@ export type ProductVariant = {
   /** 0 = Direct, 1 = ConfirmBeforeOrder */
   purchaseIntent: 0 | 1;
   finalPrice: number;
+  stockQuantity: number;
+  reservedQuantity: number;
+  availableQuantity: number;
+  lowStockThreshold: number;
+  isMadeToOrder: boolean;
+  isHallmarked: boolean;
+  huid?: string;
+  sku?: string;
+  diamonds: VariantDiamond[];
+  gemstones: VariantGemstone[];
 };
 
 export type ProductDetails = {
@@ -27,6 +57,16 @@ export type ProductDetails = {
   category: string;
   images: string[];
   variants: ProductVariant[];
+  ratingAverage: number;
+  reviewCount: number;
+};
+
+export const getLivePrice = async (
+  productId: string,
+  variantId: string
+): Promise<{ finalPrice: number; breakdown: Record<string, number> }> => {
+  const res = await api.get(`/products/${productId}/price?variantId=${variantId}`);
+  return res.data;
 };
 
 // ─── API calls ────────────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@ import api from "../../utils/axios";
 import OrderTimeline from "../../orders/components/OrderTimeline";
 import DeliveryPromise from "../../orders/components/DeliveryPromise";
 import PaymentRetryCard from "../components/PaymentRetryCard";
+import ShipmentTrackingTimeline from "../../orders/components/ShipmentTrackingTimeline";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -184,6 +185,8 @@ const OrderDetails = () => {
   const isPendingCOD            = order.status === "PendingCODConfirmation";
   const showPaymentRetry        = (order.status === "PaymentPending" || order.status === "PaymentFailed") && !!order.paymentExpiresAt;
   const showInvoice             = order.status === "Paid" || order.status === "Delivered" || order.status === "Shipped";
+  const showTracking            = order.status === "Shipped" || order.status === "Delivered";
+  const canReturn               = order.status === "Delivered";
   const statusColour            = STATUS_COLOUR[order.status] ?? "text-gray-700 bg-gray-100 border-gray-200";
 
   return (
@@ -213,6 +216,14 @@ const OrderDetails = () => {
         </div>
 
         <div className="flex gap-3">
+          {canReturn && (
+            <Link
+              to={`/account/orders/${orderId}/return`}
+              className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100 transition-colors"
+            >
+              Return / Exchange
+            </Link>
+          )}
           {showInvoice && (
             <button
               onClick={handleDownloadInvoice}
@@ -293,6 +304,9 @@ const OrderDetails = () => {
             </h2>
             <OrderTimeline status={order.status} />
           </div>
+
+          {/* Shipment Tracking */}
+          {showTracking && <ShipmentTrackingTimeline orderId={order.orderId} />}
 
           {/* Items */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">

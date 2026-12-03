@@ -13,6 +13,13 @@ import Addresses from "../account/pages/Addresses";
 import FamilyProfiles from "../account/pages/FamilyProfiles";
 import Payments from "../account/pages/Payments";
 import Settings from "../account/pages/Settings";
+import Wishlist from "../account/pages/Wishlist";
+import WriteReview from "../account/pages/WriteReview";
+import GoldScheme from "../account/pages/GoldScheme";
+import GoldSchemeDetail from "../account/pages/GoldSchemeDetail";
+import CustomOrders from "../account/pages/CustomOrders";
+import CustomOrder from "../account/pages/CustomOrder";
+import ReturnRequest from "../account/pages/ReturnRequest";
 
 // ===== Admin =====
 import AdminRoute from "./AdminRoute";
@@ -52,15 +59,37 @@ export default function AppRoutes() {
       <Route path="/checkout/success" element={<CheckoutSuccess />} />
       <Route path="/checkout/failure" element={<CheckoutFailure />} />
 
+      {/* ================= Product Reviews (outside /account) ================= */}
+      <Route path="/products/:productId/write-review" element={<WriteReview />} />
+
       {/* ================= Customer Account ================= */}
       <Route path="/account" element={<AccountLayout />}>
         <Route index element={<AccountDashboard />} />
+
+        {/* Orders + Returns */}
         <Route path="orders" element={<Orders />} />
         <Route path="orders/:orderId" element={<OrderDetails />} />
+        <Route path="orders/:orderId/return" element={<ReturnRequest />} />
+
+        {/* Profile */}
         <Route path="addresses" element={<Addresses />} />
         <Route path="family" element={<FamilyProfiles />} />
         <Route path="payments" element={<Payments />} />
         <Route path="settings" element={<Settings />} />
+
+        {/* Wishlist */}
+        <Route path="wishlist" element={<Wishlist />} />
+
+        {/* Reviews — write from account (also accessible via /products/:id/write-review) */}
+        <Route path="reviews/write/:productId" element={<WriteReview />} />
+
+        {/* Gold Savings Scheme */}
+        <Route path="gold-scheme" element={<GoldScheme />} />
+        <Route path="gold-scheme/:schemeId" element={<GoldSchemeDetail />} />
+
+        {/* Custom Orders */}
+        <Route path="custom-orders" element={<CustomOrders />} />
+        <Route path="custom-orders/new" element={<CustomOrder />} />
       </Route>
 
       {/* ================= Admin ================= */}
