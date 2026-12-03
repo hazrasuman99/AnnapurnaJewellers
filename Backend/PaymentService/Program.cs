@@ -11,6 +11,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
+// MOD-09 DTO aliases
+using InitiatePaymentRequestDto  = PaymentService.DTOs.InitiatePaymentRequestDto;
+using InitiatePaymentResultDto   = PaymentService.DTOs.InitiatePaymentResultDto;
+using CreateCodPaymentDto        = PaymentService.DTOs.CreateCodPaymentDto;
+using RetryPaymentDto            = PaymentService.DTOs.RetryPaymentDto;
+using PaymentStatusDto           = PaymentService.DTOs.PaymentStatusDto;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // =======================
@@ -338,10 +345,336 @@ app.MapPost("/api/payments/create-order", (
 });
 
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-09: POST /api/payments/initiate
+//  Called right after checkout place-order. Creates a Razorpay order and
+//  a pending Payment record. Returns everything the Razorpay SDK needs.
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/payments/initiate", async (
+    InitiatePaymentRequestDto dto,
+    ClaimsPrincipal user,
+    PaymentDbContext db,
+    RazorpayService razorpay,
+    IHttpClientFactory httpFactory,
+    IConfiguration config
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    if (dto.OrderId == Guid.Empty)
+        return Results.BadRequest(new { error = "OrderId is required." });
+
+    // Fetch payable amount from OrderService internal endpoint
+    var orderClient = httpFactory.CreateClient("OrderService");
+    OrderPayableDto? payable;
+    try
+    {
+        payable = await orderClient.GetFromJsonAsync<OrderPayableDto>(
+            $"/api/internal/orders/{dto.OrderId}/payable");
+    }
+    catch
+    {
+        return Results.BadRequest(new { error = "Could not fetch order details." });
+    }
+
+    if (payable == null)
+        return Results.NotFound(new { error = "Order not found." });
+
+    if (payable.TotalAmount <= 0)
+        return Results.BadRequest(new { error = "Order amount is invalid." });
+
+    // Parse payment method
+    if (!Enum.TryParse<PaymentMethod>(dto.Method, true, out var method) ||
+        method == PaymentMethod.CashOnDelivery)
+        return Results.BadRequest(new { error = "Invalid payment method. Use /api/payments/cod for COD." });
+
+    // Check for duplicate active payment (idempotency)
+    var active = await db.Payments.FirstOrDefaultAsync(p =>
+        p.OrderId == dto.OrderId &&
+        p.Status == PaymentStatus.Pending);
+
+    if (active != null)
+    {
+        // Return existing pending payment so frontend can resume
+        return Results.Ok(new InitiatePaymentResultDto
+        {
+            PaymentId        = active.Id,
+            RazorpayOrderId  = active.GatewayOrderId ?? "",
+            Amount           = active.Amount,
+            Currency         = "INR",
+            RazorpayKeyId    = config["Razorpay:KeyId"]!,
+            PaymentReference = active.PaymentReference,
+            ExpiresAt        = active.RetryAllowedUntil ?? DateTime.UtcNow.AddMinutes(15)
+        });
+    }
+
+    // Create Razorpay order
+    Razorpay.Api.Order rzpOrder;
+    try
+    {
+        rzpOrder = razorpay.CreateOrder(payable.TotalAmount);
+    }
+    catch (Exception ex)
+    {
+        return Results.StatusCode(502); // Bad Gateway — Razorpay unavailable
+    }
+
+    var rzpOrderId = rzpOrder["id"]!.ToString();
+    var expiresAt  = DateTime.UtcNow.AddMinutes(
+        config.GetValue<int>("Payment:PaymentExpiryMinutes", 15));
+
+    var payment = new Payment
+    {
+        Id               = Guid.NewGuid(),
+        UserId           = userId,
+        OrderId          = dto.OrderId,
+        PaymentReference = $"PAY-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100,999)}",
+        Method           = method,
+        Provider         = PaymentProvider.Razorpay,
+        Amount           = payable.TotalAmount,
+        Status           = PaymentStatus.Pending,
+        GatewayOrderId   = rzpOrderId,
+        CreatedAt        = DateTime.UtcNow,
+        RetryAllowedUntil = expiresAt
+    };
+
+    db.Payments.Add(payment);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new InitiatePaymentResultDto
+    {
+        PaymentId        = payment.Id,
+        RazorpayOrderId  = rzpOrderId,
+        Amount           = payable.TotalAmount,
+        Currency         = "INR",
+        RazorpayKeyId    = config["Razorpay:KeyId"]!,
+        PaymentReference = payment.PaymentReference,
+        ExpiresAt        = expiresAt
+    });
+})
+.RequireAuthorization()
+.WithTags("Payments")
+.WithSummary("MOD-09: Initiate Razorpay payment — returns SDK params to open checkout modal");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-09: POST /api/payments/cod
+//  Creates a COD Payment record; admin confirms via /api/admin/payments/{id}/confirm-cod
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/payments/cod", async (
+    CreateCodPaymentDto dto,
+    ClaimsPrincipal user,
+    PaymentDbContext db,
+    IHttpClientFactory httpFactory
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    // Idempotency: don't create duplicate COD records
+    var existing = await db.Payments.FirstOrDefaultAsync(p =>
+        p.OrderId == dto.OrderId && p.Method == PaymentMethod.CashOnDelivery);
+
+    if (existing != null)
+        return Results.Ok(new { paymentId = existing.Id, status = existing.Status.ToString() });
+
+    var orderClient = httpFactory.CreateClient("OrderService");
+    OrderPayableDto? payable;
+    try
+    {
+        payable = await orderClient.GetFromJsonAsync<OrderPayableDto>(
+            $"/api/internal/orders/{dto.OrderId}/payable");
+    }
+    catch
+    {
+        return Results.BadRequest(new { error = "Could not fetch order details." });
+    }
+
+    if (payable == null)
+        return Results.NotFound(new { error = "Order not found." });
+
+    var payment = new Payment
+    {
+        Id               = Guid.NewGuid(),
+        UserId           = userId,
+        OrderId          = dto.OrderId,
+        PaymentReference = $"COD-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100,999)}",
+        Method           = PaymentMethod.CashOnDelivery,
+        Provider         = PaymentProvider.Cash,
+        Amount           = payable.TotalAmount,
+        Status           = PaymentStatus.Pending,
+        CreatedAt        = DateTime.UtcNow
+    };
+
+    db.Payments.Add(payment);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        paymentId  = payment.Id,
+        status     = payment.Status.ToString(),
+        message    = "COD payment registered. Order will be confirmed by our team within 24 hours."
+    });
+})
+.RequireAuthorization()
+.WithTags("Payments")
+.WithSummary("MOD-09: Register a Cash-on-Delivery payment record");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-09: GET /api/payments/{paymentId}/status  — poll from frontend
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapGet("/api/payments/{paymentId:guid}/status", async (
+    Guid paymentId,
+    ClaimsPrincipal user,
+    PaymentDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId  = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var payment = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId);
+
+    if (payment == null || payment.UserId != userId)
+        return Results.NotFound();
+
+    var canRetry = payment.Status == PaymentStatus.Failed &&
+                   payment.RetryCount < 3 &&
+                   (payment.RetryAllowedUntil == null || payment.RetryAllowedUntil > DateTime.UtcNow);
+
+    return Results.Ok(new PaymentStatusDto
+    {
+        PaymentId  = payment.Id,
+        OrderId    = payment.OrderId,
+        Status     = payment.Status.ToString(),
+        Method     = payment.Method.ToString(),
+        Amount     = payment.Amount,
+        CreatedAt  = payment.CreatedAt,
+        PaidAt     = payment.PaidAt,
+        RetryCount = payment.RetryCount,
+        CanRetry   = canRetry
+    });
+})
+.RequireAuthorization()
+.WithTags("Payments")
+.WithSummary("MOD-09: Poll payment status — use after Razorpay callback to confirm server state");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-09: POST /api/payments/{paymentId}/retry
+//  Creates a NEW Razorpay order for a failed payment (up to 3 retries)
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/payments/{paymentId:guid}/retry", async (
+    Guid paymentId,
+    RetryPaymentDto dto,
+    ClaimsPrincipal user,
+    PaymentDbContext db,
+    RazorpayService razorpay,
+    IConfiguration config
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId  = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var payment = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId);
+
+    if (payment == null || payment.UserId != userId)
+        return Results.NotFound();
+
+    if (payment.Status == PaymentStatus.Success)
+        return Results.Conflict(new { error = "Payment already succeeded." });
+
+    if (payment.RetryCount >= 3)
+        return Results.Conflict(new { error = "Maximum retry attempts reached. Please contact support." });
+
+    if (payment.RetryAllowedUntil.HasValue && payment.RetryAllowedUntil < DateTime.UtcNow)
+        return Results.Conflict(new { error = "Payment retry window has expired." });
+
+    // Parse optional method override
+    if (dto.Method != null &&
+        Enum.TryParse<PaymentMethod>(dto.Method, true, out var newMethod) &&
+        newMethod != PaymentMethod.CashOnDelivery)
+    {
+        payment.Method = newMethod;
+    }
+
+    // Create fresh Razorpay order
+    Razorpay.Api.Order rzpOrder;
+    try
+    {
+        rzpOrder = razorpay.CreateOrder(payment.Amount);
+    }
+    catch
+    {
+        return Results.StatusCode(502);
+    }
+
+    var rzpOrderId = rzpOrder["id"]!.ToString();
+    var expiresAt  = DateTime.UtcNow.AddMinutes(
+        config.GetValue<int>("Payment:PaymentExpiryMinutes", 15));
+
+    payment.GatewayOrderId    = rzpOrderId;
+    payment.GatewayPaymentId  = null;   // cleared for new attempt
+    payment.Status            = PaymentStatus.Pending;
+    payment.RetryCount       += 1;
+    payment.RetryAllowedUntil = expiresAt;
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new InitiatePaymentResultDto
+    {
+        PaymentId        = payment.Id,
+        RazorpayOrderId  = rzpOrderId,
+        Amount           = payment.Amount,
+        Currency         = "INR",
+        RazorpayKeyId    = config["Razorpay:KeyId"]!,
+        PaymentReference = payment.PaymentReference,
+        ExpiresAt        = expiresAt
+    });
+})
+.RequireAuthorization()
+.WithTags("Payments")
+.WithSummary("MOD-09: Retry a failed payment — creates a new Razorpay order (max 3 retries)");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-09: POST /api/payments/fail  — called by frontend on Razorpay dismissal
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/payments/{paymentId:guid}/fail", async (
+    Guid paymentId,
+    ClaimsPrincipal user,
+    PaymentDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId  = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var payment = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId);
+
+    if (payment == null || payment.UserId != userId)
+        return Results.NotFound();
+
+    if (payment.Status == PaymentStatus.Success)
+        return Results.Conflict(new { error = "Cannot fail a successful payment." });
+
+    payment.Status = PaymentStatus.Failed;
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { message = "Payment marked as failed." });
+})
+.RequireAuthorization()
+.WithTags("Payments")
+.WithSummary("MOD-09: Mark a payment as failed (called when user closes Razorpay modal)");
+
 app.MapPost("/api/payments/verify", async (
     VerifyPaymentDto dto,
     RazorpayService razorpay,
     PaymentDbContext db,
+    ClaimsPrincipal user,
     IHttpClientFactory httpClientFactory
 ) =>
 {
@@ -377,20 +710,47 @@ app.MapPost("/api/payments/verify", async (
         return Results.BadRequest("Invalid payment method");
     }
 
-    var payment = new Payment
+    // Try to find existing pending payment record (created by /initiate)
+    // and promote it, rather than creating a duplicate
+    var pending = await db.Payments.FirstOrDefaultAsync(p =>
+        p.OrderId == dto.OrderId &&
+        p.GatewayOrderId == dto.RazorpayOrderId &&
+        p.Status == PaymentStatus.Pending);
+
+    Payment payment;
+    if (pending != null)
     {
-        Id = Guid.NewGuid(),
-        OrderId = dto.OrderId,
-        GatewayPaymentId = dto.RazorpayPaymentId,
-        Amount = dto.Amount,
-        Method = method,
-        Provider = PaymentProvider.Razorpay,
-        Status = PaymentStatus.Success,
-        PaidAt = DateTime.UtcNow,
-        CompletedAt = DateTime.UtcNow,
-        CreatedAt = DateTime.UtcNow,
-        PaymentReference = dto.RazorpayOrderId
-    };
+        pending.GatewayPaymentId = dto.RazorpayPaymentId;
+        pending.Status           = PaymentStatus.Success;
+        pending.PaidAt           = DateTime.UtcNow;
+        pending.CompletedAt      = DateTime.UtcNow;
+        payment = pending;
+    }
+    else
+    {
+        // Fallback: create new record (direct verify without /initiate)
+        Guid userId = Guid.Empty;
+        if (user.Identity?.IsAuthenticated == true)
+            Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
+
+        payment = new Payment
+        {
+            Id               = Guid.NewGuid(),
+            UserId           = userId,
+            OrderId          = dto.OrderId,
+            GatewayPaymentId = dto.RazorpayPaymentId,
+            GatewayOrderId   = dto.RazorpayOrderId,
+            Amount           = dto.Amount,
+            Method           = method,
+            Provider         = PaymentProvider.Razorpay,
+            Status           = PaymentStatus.Success,
+            PaidAt           = DateTime.UtcNow,
+            CompletedAt      = DateTime.UtcNow,
+            CreatedAt        = DateTime.UtcNow,
+            PaymentReference = dto.RazorpayOrderId
+        };
+        db.Payments.Add(payment);
+    }
 
     db.Payments.Add(payment);
     await db.SaveChangesAsync();
