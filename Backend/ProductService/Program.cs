@@ -6,6 +6,7 @@ using Microsoft.OpenApi.Models;
 using ProductService.Data;
 using ProductService.Data.Enums;
 using ProductService.DTOs;
+using NpgsqlTypes;
 using ProductService.Models;
 using ProductService.Pricing;
 using ProductService.Service;
@@ -488,41 +489,168 @@ app.MapGet("/api/products/{productId:guid}/price-breakdown", async (
     });
 });
 
+// ══════════════════════════════════════════════════════════════════════════════
+// MOD-13 — PRODUCT SEARCH (full-text + faceted filters)
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Full product search ───────────────────────────────────────────────────────
+// GET /api/products/search?q=gold+ring&categoryId=...&metalId=...
+//   &minPrice=0&maxPrice=50000&minWeight=1&maxWeight=20
+//   &status=Available&sort=relevance|price_asc|price_desc|newest
+//   &page=1&pageSize=20
 app.MapGet("/api/products/search", async (
     string? q,
     Guid? categoryId,
     Guid? metalId,
+    decimal? minPrice,
+    decimal? maxPrice,
+    decimal? minWeight,
+    decimal? maxWeight,
+    string? status,
+    string? sort,
+    int page,
+    int pageSize,
     ProductDbContext db
 ) =>
 {
-    var query = db.Products.AsQueryable();
+    page = Math.Max(1, page);
+    pageSize = Math.Clamp(pageSize == 0 ? 20 : pageSize, 1, 100);
 
-    if (!string.IsNullOrWhiteSpace(q))
-        query = query.Where(p =>
-            p.Name.ToLower().Contains(q.ToLower()));
+    var query = db.Products
+        .Include(p => p.Category)
+        .Include(p => p.Images)
+        .Include(p => p.Variants).ThenInclude(v => v.MetalPurity).ThenInclude(mp => mp.Metal)
+        .AsQueryable();
 
+    // ── Status filter (default: only Available + LowStock shown to customers) ─
+    if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ProductStatus>(status, true, out var parsedStatus))
+        query = query.Where(p => p.Status == parsedStatus);
+    else
+        query = query.Where(p => p.Status == ProductStatus.Available || p.Status == ProductStatus.LowStock);
+
+    // ── Category filter ───────────────────────────────────────────────────────
     if (categoryId.HasValue)
         query = query.Where(p => p.CategoryId == categoryId);
 
+    // ── Metal filter ──────────────────────────────────────────────────────────
     if (metalId.HasValue)
-        query = query.Where(p =>
-            p.Variants.Any(v => v.MetalPurity.MetalId == metalId));
+        query = query.Where(p => p.Variants.Any(v => v.MetalPurity.MetalId == metalId));
 
-    var result = await query
-        .Select(p => new ProductListItemDto
+    // ── Price range filter ────────────────────────────────────────────────────
+    if (minPrice.HasValue)
+        query = query.Where(p => p.Variants.Any(v => v.FinalPrice >= minPrice));
+    if (maxPrice.HasValue)
+        query = query.Where(p => p.Variants.Any(v => v.FinalPrice <= maxPrice));
+
+    // ── Weight range filter ───────────────────────────────────────────────────
+    if (minWeight.HasValue)
+        query = query.Where(p => p.Variants.Any(v => v.WeightInGrams >= minWeight));
+    if (maxWeight.HasValue)
+        query = query.Where(p => p.Variants.Any(v => v.WeightInGrams <= maxWeight));
+
+    // ── Full-text search ──────────────────────────────────────────────────────
+    NpgsqlTsQuery? tsQuery = null;
+    if (!string.IsNullOrWhiteSpace(q))
+    {
+        // Build tsquery: prefix-match last term for autocomplete-style search
+        var terms = q.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var tsQueryStr = string.Join(" & ", terms.Select((t, i) =>
+            i == terms.Length - 1 ? $"{t}:*" : t));
+
+        try
         {
-            ProductId = p.Id,
-            Name = p.Name,
-            Category = p.Category.Name,
-            PrimaryImageUrl = p.Images
-                .Where(i => i.IsPrimary)
-                .Select(i => i.ImageUrl)
-                .FirstOrDefault() ?? "",
-            StartingPrice = p.Variants.Min(v => v.FinalPrice)
-        })
+            tsQuery = NpgsqlTsQuery.Parse(tsQueryStr);
+            query = query.Where(p => p.SearchVector!.Matches(tsQuery));
+        }
+        catch
+        {
+            // Fallback to ILIKE if tsquery parse fails (special chars etc.)
+            query = query.Where(p =>
+                p.Name.ToLower().Contains(q.ToLower()) ||
+                p.Description.ToLower().Contains(q.ToLower()));
+        }
+    }
+
+    // ── Sort ──────────────────────────────────────────────────────────────────
+    var totalCount = await query.CountAsync();
+
+    IQueryable<Product> sorted = sort switch
+    {
+        "price_asc"  => query.OrderBy(p => p.Variants.Min(v => v.FinalPrice)),
+        "price_desc" => query.OrderByDescending(p => p.Variants.Min(v => v.FinalPrice)),
+        "newest"     => query.OrderByDescending(p => p.PublishAt ?? DateTime.MinValue),
+        _            => tsQuery != null
+                        ? query.OrderByDescending(p => p.SearchVector!.Rank(tsQuery))
+                        : query.OrderBy(p => p.Name),
+    };
+
+    var products = await sorted
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
         .ToListAsync();
 
-    return Results.Ok(result);
+    var items = products.Select(p => new
+    {
+        ProductId       = p.Id,
+        p.Name,
+        Category        = p.Category.Name,
+        PrimaryImageUrl = p.Images.FirstOrDefault(i => i.IsPrimary)?.ImageUrl
+                       ?? p.Images.FirstOrDefault()?.ImageUrl ?? "",
+        StartingPrice   = p.Variants.Any() ? p.Variants.Min(v => v.FinalPrice) : 0m,
+        Status          = p.Status.ToString(),
+        Metals          = p.Variants.Select(v => v.MetalPurity.Metal?.Name).Distinct().ToList(),
+    });
+
+    return Results.Ok(new
+    {
+        TotalCount  = totalCount,
+        Page        = page,
+        PageSize    = pageSize,
+        TotalPages  = (int)Math.Ceiling(totalCount / (double)pageSize),
+        Items       = items,
+    });
+});
+
+// ── Autocomplete suggestions ──────────────────────────────────────────────────
+// GET /api/products/suggest?q=gold&limit=8
+// Returns up to `limit` product names matching the prefix, plus category names.
+app.MapGet("/api/products/suggest", async (
+    string? q,
+    int limit,
+    ProductDbContext db
+) =>
+{
+    if (string.IsNullOrWhiteSpace(q) || q.Length < 2)
+        return Results.Ok(Array.Empty<object>());
+
+    limit = Math.Clamp(limit == 0 ? 8 : limit, 1, 20);
+    var lower = q.ToLower();
+
+    // Product name suggestions
+    var productSuggestions = await db.Products
+        .Where(p =>
+            (p.Status == ProductStatus.Available || p.Status == ProductStatus.LowStock) &&
+            p.Name.ToLower().Contains(lower))
+        .OrderBy(p => p.Name)
+        .Take(limit)
+        .Select(p => new { Type = "product", p.Id, p.Name })
+        .ToListAsync();
+
+    // Category suggestions
+    var categorySuggestions = await db.Categories
+        .Where(c => c.Name.ToLower().Contains(lower))
+        .OrderBy(c => c.Name)
+        .Take(3)
+        .Select(c => new { Type = "category", c.Id, c.Name })
+        .ToListAsync();
+
+    var combined = productSuggestions
+        .Cast<object>()
+        .Concat(categorySuggestions.Cast<object>())
+        .Take(limit)
+        .ToList();
+
+    return Results.Ok(combined);
 });
 
 

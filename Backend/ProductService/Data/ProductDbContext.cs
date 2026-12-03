@@ -50,6 +50,15 @@ namespace ProductService.Data
                     .HasDefaultValueSql("timezone('utc', now())");
             });
 
+            // MOD-13: SearchVector on Product (tsvector, GIN, trigger-maintained)
+            modelBuilder.Entity<Product>()
+                .HasIndex(p => p.SearchVector)
+                .HasDatabaseName("IX_Products_SearchVector")
+                .HasMethod("GIN");
+            modelBuilder.Entity<Product>()
+                .Property(p => p.SearchVector)
+                .HasColumnType("tsvector");
+
             // MOD-12: stock fields on ProductVariant with defaults
             modelBuilder.Entity<ProductVariant>(e =>
             {

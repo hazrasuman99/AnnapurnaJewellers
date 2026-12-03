@@ -1,4 +1,5 @@
-﻿using ProductService.Data.Enums;
+﻿using NpgsqlTypes;
+using ProductService.Data.Enums;
 
 namespace ProductService.Models
 {
@@ -27,6 +28,12 @@ namespace ProductService.Models
         /// Used for COMING_SOON products with a known launch date.
         /// </summary>
         public DateTime? PublishAt { get; set; }
+
+        /// <summary>
+        /// MOD-13: PostgreSQL tsvector for full-text search.
+        /// Maintained automatically by DB trigger trg_products_search_vector.
+        /// </summary>
+        public NpgsqlTsVector? SearchVector { get; set; }
 
         public ICollection<ProductVariant> Variants { get; set; } = new List<ProductVariant>();
         public ICollection<ProductImage> Images { get; set; } = new List<ProductImage>();
