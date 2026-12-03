@@ -16,6 +16,7 @@ namespace OrderService.Data
         public DbSet<RefundAudit> RefundAudits => Set<RefundAudit>();
         public DbSet<AddressSnapshot> AddressSnapshots => Set<AddressSnapshot>();
         public DbSet<OrderAdminNote> OrderAdminNotes => Set<OrderAdminNote>();
+        public DbSet<CheckoutSession> CheckoutSessions => Set<CheckoutSession>();
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)

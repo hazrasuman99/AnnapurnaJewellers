@@ -352,6 +352,70 @@ namespace OrderService.Migrations
                 {
                     b.Navigation("Items");
                 });
+
+            modelBuilder.Entity("OrderService.Models.CheckoutSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ItemsJson")
+                        .IsRequired()
+                        .HasDefaultValue("[]")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ShippingAddressId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BillingAddressId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasDefaultValue("UPI")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("SubTotal")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("GstMetal")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("GstMaking")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("TotalGst")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("GrandTotal")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsUsed")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_CheckoutSessions_UserId");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("IX_CheckoutSessions_ExpiresAt");
+
+                    b.ToTable("CheckoutSessions");
+                });
 #pragma warning restore 612, 618
         }
     }

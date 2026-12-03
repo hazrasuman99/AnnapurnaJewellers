@@ -15,6 +15,15 @@ using QuestPDF.Infrastructure;
 using System.Security.Claims;
 using System.Text;
 
+// MOD-08 checkout DTOs (file-scoped but kept near usage for clarity)
+using CheckoutValidatedItem  = OrderService.DTOs.CheckoutValidatedItem;
+using CheckoutValidateResponse = OrderService.DTOs.CheckoutValidateResponse;
+using PriceChangedItem       = OrderService.DTOs.PriceChangedItem;
+using PlaceOrderResponse      = OrderService.DTOs.PlaceOrderResponse;
+using CheckoutSessionStatusResponse = OrderService.DTOs.CheckoutSessionStatusResponse;
+using CheckoutValidateRequest = OrderService.DTOs.CheckoutValidateRequest;
+using PlaceOrderRequest       = OrderService.DTOs.PlaceOrderRequest;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // 🔐 QuestPDF license declaration
@@ -1247,6 +1256,321 @@ app.MapPost("/api/admin/orders/{orderId:guid}/confirm-cod", async (
 .RequireAuthorization(p => p.RequireRole("Admin"));
 
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-08 CHECKOUT — Step 1: Validate cart prices + create checkout session
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/checkout/validate", async (
+    CheckoutValidateRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IHttpClientFactory httpFactory
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    if (req.Items.Count == 0)
+        return Results.BadRequest(new { error = "Cart is empty." });
+
+    if (req.ShippingAddressId == Guid.Empty)
+        return Results.BadRequest(new { error = "ShippingAddressId is required." });
+
+    if (req.BillingAddressId == Guid.Empty)
+        return Results.BadRequest(new { error = "BillingAddressId is required." });
+
+    var productClient = httpFactory.CreateClient("ProductService");
+
+    var validatedItems = new List<CheckoutValidatedItem>();
+    var priceChanges   = new List<PriceChangedItem>();
+
+    const decimal PriceTolerance = 1m; // ₹1 rounding tolerance at checkout
+
+    foreach (var item in req.Items)
+    {
+        VariantSnapshotDto? variant;
+        try
+        {
+            variant = await productClient.GetFromJsonAsync<VariantSnapshotDto>(
+                $"/api/internal/variants/{item.ProductVariantId}");
+        }
+        catch
+        {
+            return Results.BadRequest(new { error = $"Could not fetch price for variant {item.ProductVariantId}." });
+        }
+
+        if (variant == null)
+            return Results.BadRequest(new { error = $"Product variant {item.ProductVariantId} not found." });
+
+        var livePrice = variant.FinalPrice;
+        var diff      = Math.Abs(livePrice - item.ClientUnitPrice);
+
+        if (diff > PriceTolerance)
+        {
+            priceChanges.Add(new PriceChangedItem
+            {
+                ProductVariantId = item.ProductVariantId,
+                ProductName      = variant.ProductName,
+                OldPrice         = item.ClientUnitPrice,
+                NewPrice         = livePrice,
+                Difference       = livePrice - item.ClientUnitPrice
+            });
+            continue; // collect all changes before returning
+        }
+
+        // Compute GST per PRD: 3% metal, 5% making
+        // We use livePrice as base and derive GST from breakdown endpoint
+        var lineSubTotal = livePrice * item.Quantity;
+
+        // Approximate GST from price breakdown endpoint
+        decimal lineGstMetal = 0m, lineGstMaking = 0m;
+        try
+        {
+            var breakup = await productClient.GetFromJsonAsync<PriceBreakupDto>(
+                $"/api/internal/variants/{item.ProductVariantId}/price-breakdown");
+            if (breakup != null)
+            {
+                lineGstMetal  = breakup.GstMetal  * item.Quantity;
+                lineGstMaking = breakup.GstMaking * item.Quantity;
+            }
+        }
+        catch { /* GST from breakdown is best-effort; total price is authoritative */ }
+
+        validatedItems.Add(new CheckoutValidatedItem
+        {
+            ProductVariantId = item.ProductVariantId,
+            ProductName      = variant.ProductName,
+            PurityName       = $"{variant.MetalType} {variant.JewelleryType}",
+            Quantity         = item.Quantity,
+            UnitPrice        = livePrice,
+            LineTotal        = lineSubTotal,
+            GstMetal         = lineGstMetal,
+            GstMaking        = lineGstMaking,
+            TotalGst         = lineGstMetal + lineGstMaking
+        });
+    }
+
+    // If any prices changed, return them without creating a session
+    if (priceChanges.Any())
+    {
+        return Results.Conflict(new CheckoutValidateResponse
+        {
+            IsValid      = false,
+            PriceChanges = priceChanges
+        });
+    }
+
+    // All prices confirmed → create checkout session
+    var subTotal   = validatedItems.Sum(i => i.LineTotal);
+    var gstMetal   = validatedItems.Sum(i => i.GstMetal);
+    var gstMaking  = validatedItems.Sum(i => i.GstMaking);
+    var totalGst   = gstMetal + gstMaking;
+    var grandTotal = subTotal + totalGst;
+
+    var itemsJson = System.Text.Json.JsonSerializer.Serialize(validatedItems);
+
+    var session = new CheckoutSession
+    {
+        Id                = Guid.NewGuid(),
+        UserId            = userId,
+        ItemsJson         = itemsJson,
+        ShippingAddressId = req.ShippingAddressId,
+        BillingAddressId  = req.BillingAddressId,
+        PaymentMethod     = req.PaymentMethod,
+        SubTotal          = subTotal,
+        GstMetal          = gstMetal,
+        GstMaking         = gstMaking,
+        TotalGst          = totalGst,
+        GrandTotal        = grandTotal,
+        CreatedAt         = DateTime.UtcNow,
+        ExpiresAt         = DateTime.UtcNow.AddMinutes(15),
+        IsUsed            = false
+    };
+
+    db.CheckoutSessions.Add(session);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new CheckoutValidateResponse
+    {
+        IsValid           = true,
+        CheckoutSessionId = session.Id,
+        ExpiresAt         = session.ExpiresAt,
+        ValidatedItems    = validatedItems,
+        SubTotal          = subTotal,
+        GstMetal          = gstMetal,
+        GstMaking         = gstMaking,
+        TotalGst          = totalGst,
+        GrandTotal        = grandTotal
+    });
+})
+.RequireAuthorization()
+.WithTags("Checkout")
+.WithSummary("MOD-08 Step 1: Validate cart prices and create a 15-min checkout session");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-08 CHECKOUT — Step 2: Place order using validated session
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapPost("/api/checkout/place-order", async (
+    PlaceOrderRequest req,
+    ClaimsPrincipal user,
+    OrderDbContext db,
+    IOrderEmailService emailService
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    // ── Load and validate the checkout session ───────────────────────────────
+    var session = await db.CheckoutSessions
+        .FirstOrDefaultAsync(s => s.Id == req.CheckoutSessionId);
+
+    if (session == null)
+        return Results.NotFound(new { error = "Checkout session not found." });
+
+    if (session.UserId != userId)
+        return Results.Forbid();
+
+    if (session.IsUsed)
+        return Results.Conflict(new { error = "CHECKOUT_SESSION_ALREADY_USED",
+            message = "This checkout session has already been used to place an order." });
+
+    if (session.ExpiresAt < DateTime.UtcNow)
+        return Results.Conflict(new { error = "CHECKOUT_SESSION_EXPIRED",
+            message = "Your price lock has expired. Please go back and validate your cart again." });
+
+    // ── Deserialize validated items ──────────────────────────────────────────
+    var validatedItems = System.Text.Json.JsonSerializer.Deserialize<List<CheckoutValidatedItem>>(
+        session.ItemsJson) ?? [];
+
+    if (validatedItems.Count == 0)
+        return Results.BadRequest(new { error = "No items in checkout session." });
+
+    // ── Build order items from the validated (locked) prices ─────────────────
+    var orderItems = validatedItems.Select(i => new OrderItem
+    {
+        Id          = Guid.NewGuid(),
+        ProductId   = i.ProductVariantId,
+        ProductName = i.ProductName,
+        JewelleryType = i.PurityName,
+        MetalType   = "",           // enriched from product snapshot in future
+        MetalWeight = 0m,           // snapshot — OrderService doesn't re-call ProductService here
+        MetalRate   = 0m,
+        MakingCharge= 0m,
+        HsnCode     = "7113",       // default; will be from variant snapshot
+        SacCode     = "9988",
+        Quantity    = i.Quantity,
+        ItemTotal   = i.LineTotal
+    }).ToList();
+
+    var paymentMethod = req.PaymentMethodOverride ?? session.PaymentMethod;
+    var isCod         = paymentMethod.Equals("COD", StringComparison.OrdinalIgnoreCase);
+
+    // High-value orders (≥ ₹75,000) need confirmation before payment
+    var requiresConfirmation = session.GrandTotal >= 75_000m;
+
+    var status = isCod
+        ? OrderStatus.PendingCODConfirmation
+        : requiresConfirmation
+            ? OrderStatus.PendingConfirmation
+            : OrderStatus.PaymentPending;
+
+    var customerEmail = user.FindFirstValue(ClaimTypes.Email) ?? "";
+    var customerName  = user.FindFirstValue(ClaimTypes.Name)  ?? "Customer";
+
+    var order = new Order
+    {
+        Id            = Guid.NewGuid(),
+        UserId        = userId,
+        CustomerEmail = customerEmail,
+        CustomerName  = customerName,
+        OrderNumber   = $"ORD-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}",
+        Status        = status,
+        SubTotal      = session.SubTotal,
+        TaxAmount     = session.TotalGst,
+        DiscountAmount= 0m,
+        TotalAmount   = session.GrandTotal,
+        CreatedAt     = DateTime.UtcNow,
+        Items         = orderItems,
+        ShippingAddress = await db.CopyAddressSnapshot(session.ShippingAddressId),
+        BillingAddress  = await db.CopyAddressSnapshot(session.BillingAddressId),
+        PaymentInitiatedAt = isCod || requiresConfirmation ? null : DateTime.UtcNow,
+        PaymentExpiresAt   = isCod || requiresConfirmation
+            ? null : DateTime.UtcNow.AddMinutes(15),
+        PromisedDeliveryFrom    = DateTime.UtcNow.AddDays(5),
+        PromisedDeliveryTo      = DateTime.UtcNow.AddDays(10),
+        PromiseBasis            = OrderService.Data.Enums.OrderPromiseBasis.ReadyStock,
+        PromiseCalculatedAt     = DateTime.UtcNow
+    };
+
+    db.Orders.Add(order);
+
+    // ── Consume the checkout session (single-use) ────────────────────────────
+    session.IsUsed  = true;
+    session.OrderId = order.Id;
+
+    await db.SaveChangesAsync();
+
+    _ = emailService.SendOrderConfirmationAsync(order, customerEmail, customerName);
+
+    return Results.Ok(new PlaceOrderResponse
+    {
+        OrderId              = order.Id,
+        OrderNumber          = order.OrderNumber,
+        TotalAmount          = order.TotalAmount,
+        Status               = order.Status.ToString(),
+        RequiresConfirmation = requiresConfirmation,
+        PaymentExpiresAt     = order.PaymentExpiresAt,
+        IsCod                = isCod,
+        ConfirmationMessage  = requiresConfirmation
+            ? "Your order is high-value. Our team will confirm it within 24 hours before payment is collected."
+            : null
+    });
+})
+.RequireAuthorization()
+.WithTags("Checkout")
+.WithSummary("MOD-08 Step 2: Place order using a validated checkout session");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOD-08 — GET checkout session status (for countdown refresh)
+// ═══════════════════════════════════════════════════════════════════════════
+app.MapGet("/api/checkout/session/{sessionId:guid}", async (
+    Guid sessionId,
+    ClaimsPrincipal user,
+    OrderDbContext db
+) =>
+{
+    if (!user.Identity!.IsAuthenticated)
+        return Results.Unauthorized();
+
+    var userId  = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var session = await db.CheckoutSessions
+        .FirstOrDefaultAsync(s => s.Id == sessionId);
+
+    if (session == null || session.UserId != userId)
+        return Results.NotFound();
+
+    var now     = DateTime.UtcNow;
+    var expired = session.ExpiresAt < now;
+    var secondsLeft = expired ? 0 : (int)(session.ExpiresAt - now).TotalSeconds;
+
+    return Results.Ok(new CheckoutSessionStatusResponse
+    {
+        SessionId        = session.Id,
+        IsValid          = !expired && !session.IsUsed,
+        IsExpired        = expired,
+        IsUsed           = session.IsUsed,
+        ExpiresAt        = session.ExpiresAt,
+        SecondsRemaining = secondsLeft,
+        GrandTotal       = session.GrandTotal
+    });
+})
+.RequireAuthorization()
+.WithTags("Checkout")
+.WithSummary("Poll checkout session status and remaining time");
+
 app.Run();
 
 record ValidateOrderPriceRequest(
@@ -1277,4 +1601,17 @@ record DeliveryPromisePreviewRequestDto(
 record DeliveryPromisePreviewItemDto(
     Guid ProductId,
     int Quantity
+);
+
+// MOD-08: price breakdown from ProductService internal endpoint
+record PriceBreakupDto(
+    decimal MetalCost,
+    decimal WastageCost,
+    decimal MakingCharge,
+    decimal DiamondCost,
+    decimal GemstoneCost,
+    decimal GstMetal,
+    decimal GstMaking,
+    decimal TotalGst,
+    decimal FinalPrice
 );

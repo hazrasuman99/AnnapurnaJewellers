@@ -278,7 +278,32 @@ app.MapGet("/api/internal/variants/{variantId:guid}", async (
     });
 });
 
+// GET /api/internal/variants/{variantId}/price-breakdown
+// Called by CartService + OrderService (CheckoutService) to get itemised GST
+app.MapGet("/api/internal/variants/{variantId:guid}/price-breakdown", async (
+    Guid variantId,
+    ProductDbContext db
+) =>
+{
+    var variant = await db.ProductVariants.FindAsync(variantId);
+    if (variant == null)
+        return Results.NotFound();
 
+    var breakup = await PriceCalculator.GetBreakupAsync(db, variant);
+
+    return Results.Ok(new
+    {
+        metalCost    = breakup.MetalCost,
+        wastageCost  = breakup.WastageCost,
+        makingCharge = breakup.MakingCharge,
+        diamondCost  = breakup.DiamondCost,
+        gemstoneCost = breakup.GemstoneCost,
+        gstMetal     = breakup.GstMetal,
+        gstMaking    = breakup.GstMaking,
+        totalGst     = breakup.TotalGst,
+        finalPrice   = breakup.FinalPrice
+    });
+});
 
 // POST: /api/products/{productId}/images (ADMIN)
 app.MapPost("/api/products/{productId:guid}/images", async (
