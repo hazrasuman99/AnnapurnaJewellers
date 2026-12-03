@@ -472,6 +472,319 @@ app.MapDelete("/api/account/family/{id}", async (
 
 
 
+/* ════════════════════════════════════════════════════════════════════════════
+   MOD-15 — Loyalty & Gold Savings Scheme endpoints
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+static LoyaltyTier CalcTier(int lifetimePoints) => lifetimePoints switch
+{
+    >= 50000 => LoyaltyTier.Platinum,
+    >= 20000 => LoyaltyTier.Gold,
+    >= 5000  => LoyaltyTier.Silver,
+    _        => LoyaltyTier.Bronze,
+};
+
+// ── GET /api/loyalty  —  current balance + tier ───────────────────────────
+app.MapGet("/api/loyalty", async (AuthDbContext db, HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var acct = await db.LoyaltyAccounts
+        .FirstOrDefaultAsync(a => a.UserId == userId);
+
+    if (acct == null)
+        return Results.Ok(new { PointsBalance = 0, Tier = "Bronze", LifetimePointsEarned = 0 });
+
+    return Results.Ok(new
+    {
+        acct.PointsBalance,
+        Tier = acct.Tier.ToString(),
+        acct.LifetimePointsEarned,
+        acct.UpdatedAt,
+    });
+})
+.RequireAuthorization();
+
+// ── GET /api/loyalty/transactions  —  ledger (paginated) ─────────────────
+app.MapGet("/api/loyalty/transactions", async (
+    AuthDbContext db, HttpContext ctx,
+    int page = 1, int pageSize = 20) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var acct = await db.LoyaltyAccounts.FirstOrDefaultAsync(a => a.UserId == userId);
+    if (acct == null) return Results.Ok(new { TotalCount = 0, Items = Array.Empty<object>() });
+
+    var query = db.LoyaltyTransactions
+        .Where(t => t.LoyaltyAccountId == acct.Id)
+        .OrderByDescending(t => t.CreatedAt);
+
+    var total = await query.CountAsync();
+    var items = await query
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(t => new
+        {
+            t.Id, Type = t.Type.ToString(), t.Points, t.BalanceAfter,
+            t.OrderId, t.Note, t.CreatedAt,
+        })
+        .ToListAsync();
+
+    return Results.Ok(new { TotalCount = total, Page = page, PageSize = pageSize, Items = items });
+})
+.RequireAuthorization();
+
+// ── POST /api/loyalty/earn  —  internal: order delivered callback ─────────
+app.MapPost("/api/loyalty/earn", async (
+    AuthDbContext db, LoyaltyEarnRequest req) =>
+{
+    // 1 point per ₹100 spent (rounded down)
+    var pointsToEarn = (int)(req.OrderTotal / 100m);
+    if (pointsToEarn <= 0)
+        return Results.Ok(new { Earned = 0 });
+
+    var acct = await db.LoyaltyAccounts
+        .FirstOrDefaultAsync(a => a.UserId == req.UserId);
+
+    if (acct == null)
+    {
+        acct = new LoyaltyAccount
+        {
+            UserId    = req.UserId,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+        };
+        db.LoyaltyAccounts.Add(acct);
+        await db.SaveChangesAsync();
+    }
+
+    acct.PointsBalance        += pointsToEarn;
+    acct.LifetimePointsEarned += pointsToEarn;
+    acct.Tier      = CalcTier(acct.LifetimePointsEarned);
+    acct.UpdatedAt = DateTime.UtcNow;
+
+    db.LoyaltyTransactions.Add(new LoyaltyTransaction
+    {
+        LoyaltyAccountId = acct.Id,
+        Type             = LoyaltyTxnType.Earn,
+        Points           = pointsToEarn,
+        BalanceAfter     = acct.PointsBalance,
+        OrderId          = req.OrderId,
+        Note             = $"Earned on order ₹{req.OrderTotal:N2}",
+        CreatedAt        = DateTime.UtcNow,
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { Earned = pointsToEarn, NewBalance = acct.PointsBalance, Tier = acct.Tier.ToString() });
+});
+
+// ── POST /api/loyalty/redeem  —  spend points at checkout ────────────────
+app.MapPost("/api/loyalty/redeem", async (
+    AuthDbContext db, HttpContext ctx, LoyaltyRedeemRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var acct = await db.LoyaltyAccounts.FirstOrDefaultAsync(a => a.UserId == userId);
+    if (acct == null || acct.PointsBalance < req.Points)
+        return Results.BadRequest(new { error = "Insufficient loyalty points." });
+
+    acct.PointsBalance -= req.Points;
+    acct.UpdatedAt      = DateTime.UtcNow;
+
+    db.LoyaltyTransactions.Add(new LoyaltyTransaction
+    {
+        LoyaltyAccountId = acct.Id,
+        Type             = LoyaltyTxnType.Redeem,
+        Points           = -req.Points,
+        BalanceAfter     = acct.PointsBalance,
+        OrderId          = req.OrderId,
+        Note             = req.Note ?? "Redeemed at checkout",
+        CreatedAt        = DateTime.UtcNow,
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { RedeemedValue = req.Points, NewBalance = acct.PointsBalance });
+})
+.RequireAuthorization();
+
+// ── POST /api/admin/loyalty/adjust  —  manual admin adjustment ───────────
+app.MapPost("/api/admin/loyalty/adjust", async (
+    AuthDbContext db, HttpContext ctx, LoyaltyAdjustRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+    var acct = await db.LoyaltyAccounts.FirstOrDefaultAsync(a => a.UserId == req.UserId);
+    if (acct == null) return Results.NotFound(new { error = "Loyalty account not found." });
+
+    acct.PointsBalance        += req.Points;  // negative to deduct
+    if (req.Points > 0) acct.LifetimePointsEarned += req.Points;
+    acct.Tier      = CalcTier(acct.LifetimePointsEarned);
+    acct.UpdatedAt = DateTime.UtcNow;
+
+    db.LoyaltyTransactions.Add(new LoyaltyTransaction
+    {
+        LoyaltyAccountId = acct.Id,
+        Type             = LoyaltyTxnType.Adjustment,
+        Points           = req.Points,
+        BalanceAfter     = acct.PointsBalance,
+        Note             = req.Note ?? $"Admin adjustment by {adminId}",
+        CreatedBy        = adminId,
+        CreatedAt        = DateTime.UtcNow,
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { NewBalance = acct.PointsBalance, Tier = acct.Tier.ToString() });
+})
+.RequireAuthorization("AdminOnly");
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  Gold Savings Scheme
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ── POST /api/gold-scheme  —  enrol in a new scheme ──────────────────────
+app.MapPost("/api/gold-scheme", async (
+    AuthDbContext db, HttpContext ctx, CreateGoldSchemeRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    if (req.MonthlyAmount <= 0 || req.TenureMonths <= 0)
+        return Results.BadRequest(new { error = "MonthlyAmount and TenureMonths must be positive." });
+
+    var scheme = new GoldSavingsScheme
+    {
+        UserId             = userId,
+        SchemeName         = req.SchemeName ?? $"Gold Savings – {req.TenureMonths}M",
+        TargetWeightGrams  = req.TargetWeightGrams,
+        MonthlyAmount      = req.MonthlyAmount,
+        TenureMonths       = req.TenureMonths,
+        StartDate          = DateTime.UtcNow,
+        Status             = GoldSchemeStatus.Active,
+        CreatedAt          = DateTime.UtcNow,
+        UpdatedAt          = DateTime.UtcNow,
+    };
+    db.GoldSavingsSchemes.Add(scheme);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/gold-scheme/{scheme.Id}", new { scheme.Id, scheme.SchemeName, scheme.ExpectedEndDate });
+})
+.RequireAuthorization();
+
+// ── GET /api/gold-scheme  —  list user's schemes ─────────────────────────
+app.MapGet("/api/gold-scheme", async (AuthDbContext db, HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var schemes = await db.GoldSavingsSchemes
+        .Where(s => s.UserId == userId)
+        .OrderByDescending(s => s.CreatedAt)
+        .Select(s => new
+        {
+            s.Id, s.SchemeName, s.MonthlyAmount, s.TenureMonths,
+            s.StartDate, s.ExpectedEndDate, Status = s.Status.ToString(),
+            s.TotalPaid, s.TotalWeightAccumulatedGrams, s.InstalmentsCompleted,
+        })
+        .ToListAsync();
+    return Results.Ok(schemes);
+})
+.RequireAuthorization();
+
+// ── GET /api/gold-scheme/{id}  —  scheme detail + instalments ────────────
+app.MapGet("/api/gold-scheme/{id:guid}", async (
+    AuthDbContext db, HttpContext ctx, Guid id) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var scheme = await db.GoldSavingsSchemes
+        .Include(s => s.Installments)
+        .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId);
+
+    if (scheme == null) return Results.NotFound();
+
+    return Results.Ok(new
+    {
+        scheme.Id, scheme.SchemeName, scheme.MonthlyAmount, scheme.TenureMonths,
+        scheme.StartDate, ExpectedEndDate = scheme.ExpectedEndDate,
+        Status = scheme.Status.ToString(),
+        scheme.TotalPaid, scheme.TotalWeightAccumulatedGrams,
+        scheme.InstalmentsCompleted, scheme.RedeemedAt, scheme.RedemptionNote,
+        Installments = scheme.Installments
+            .OrderBy(i => i.InstallmentNumber)
+            .Select(i => new
+            {
+                i.InstallmentNumber, i.AmountPaid, i.GoldRateAtPayment,
+                i.WeightCreditedGrams, i.DueDate, i.PaidAt,
+                i.PaymentReference, PaymentMode = i.PaymentMode.ToString(),
+            }),
+    });
+})
+.RequireAuthorization();
+
+// ── POST /api/gold-scheme/{id}/pay  —  record instalment payment ─────────
+app.MapPost("/api/gold-scheme/{id:guid}/pay", async (
+    AuthDbContext db, HttpContext ctx, Guid id, GoldInstallmentPayRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var scheme = await db.GoldSavingsSchemes
+        .Include(s => s.Installments)
+        .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId);
+
+    if (scheme == null) return Results.NotFound();
+    if (scheme.Status != GoldSchemeStatus.Active)
+        return Results.BadRequest(new { error = $"Scheme is {scheme.Status}, not Active." });
+    if (req.GoldRatePerGram <= 0)
+        return Results.BadRequest(new { error = "GoldRatePerGram must be positive." });
+
+    var installmentNo  = scheme.InstalmentsCompleted + 1;
+    var weightCredited = Math.Round(req.AmountPaid / req.GoldRatePerGram, 4);
+
+    var installment = new GoldInstallment
+    {
+        SchemeId            = scheme.Id,
+        InstallmentNumber   = installmentNo,
+        AmountPaid          = req.AmountPaid,
+        GoldRateAtPayment   = req.GoldRatePerGram,
+        WeightCreditedGrams = weightCredited,
+        DueDate             = scheme.StartDate.AddMonths(installmentNo - 1),
+        PaidAt              = DateTime.UtcNow,
+        PaymentReference    = req.PaymentReference,
+        PaymentMode         = req.PaymentMode,
+        Note                = req.Note,
+    };
+    db.GoldInstallments.Add(installment);
+
+    scheme.TotalPaid                    += req.AmountPaid;
+    scheme.TotalWeightAccumulatedGrams  += weightCredited;
+    scheme.InstalmentsCompleted          = installmentNo;
+    scheme.UpdatedAt                     = DateTime.UtcNow;
+
+    if (installmentNo >= scheme.TenureMonths)
+        scheme.Status = GoldSchemeStatus.Completed;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new
+    {
+        InstallmentNumber   = installmentNo,
+        WeightCredited      = weightCredited,
+        TotalWeight         = scheme.TotalWeightAccumulatedGrams,
+        Status              = scheme.Status.ToString(),
+    });
+})
+.RequireAuthorization();
+
+// ── PATCH /api/gold-scheme/{id}/pause | resume | cancel ──────────────────
+app.MapPatch("/api/gold-scheme/{id:guid}/status", async (
+    AuthDbContext db, HttpContext ctx, Guid id, PatchGoldSchemeStatusRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var scheme = await db.GoldSavingsSchemes
+        .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId);
+
+    if (scheme == null) return Results.NotFound();
+
+    var allowed = new[] { GoldSchemeStatus.Paused, GoldSchemeStatus.Cancelled };
+    if (!allowed.Contains(req.Status) && req.Status != GoldSchemeStatus.Active)
+        return Results.BadRequest(new { error = "Only Active / Paused / Cancelled transitions are user-controllable." });
+
+    scheme.Status    = req.Status;
+    scheme.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { Status = scheme.Status.ToString() });
+})
+.RequireAuthorization();
+
 /* ---------- SEED ADMIN ---------- */
 using (var scope = app.Services.CreateScope())
 {
@@ -490,3 +803,23 @@ bool IsValidEmail(string email)
 record LoginRequest(string Email, string Password);
 
 record UpdateExperienceRequest(string Mode);
+
+// MOD-15 request records
+record LoyaltyEarnRequest(Guid UserId, Guid OrderId, decimal OrderTotal);
+record LoyaltyRedeemRequest(int Points, Guid? OrderId, string? Note);
+record LoyaltyAdjustRequest(Guid UserId, int Points, string? Note);
+
+record CreateGoldSchemeRequest(
+    string? SchemeName,
+    decimal MonthlyAmount,
+    int TenureMonths,
+    decimal? TargetWeightGrams);
+
+record GoldInstallmentPayRequest(
+    decimal AmountPaid,
+    decimal GoldRatePerGram,
+    string? PaymentReference,
+    InstallmentPaymentMode PaymentMode,
+    string? Note);
+
+record PatchGoldSchemeStatusRequest(GoldSchemeStatus Status);
