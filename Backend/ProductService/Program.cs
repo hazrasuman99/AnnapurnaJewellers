@@ -1832,6 +1832,125 @@ app.MapPost("/api/internal/variants/{id:guid}/stock/confirm", async (
 });
 
 /* ════════════════════════════════════════════════════════════════════════════
+   MOD-17 — Wishlist
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── GET /api/wishlist  —  my wishlist ─────────────────────────────────────
+app.MapGet("/api/wishlist", async (ProductDbContext db, HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var items = await db.WishlistItems
+        .Where(w => w.UserId == userId)
+        .OrderByDescending(w => w.AddedAt)
+        .Select(w => new
+        {
+            w.Id,
+            w.ProductId,
+            ProductName    = w.Product.Name,
+            PrimaryImage   = w.Product.Images
+                               .Where(i => i.IsPrimary).Select(i => i.ImageUrl)
+                               .FirstOrDefault(),
+            w.VariantId,
+            VariantLabel   = w.Variant != null ? w.Variant.Sku : null,
+            w.Note,
+            w.AddedAt,
+            InStock        = w.Variant != null
+                               ? w.Variant.AvailableQuantity > 0 || w.Variant.IsMadeToOrder
+                               : (bool?)null,
+            ProductStatus  = w.Product.Status.ToString(),
+        })
+        .ToListAsync();
+    return Results.Ok(items);
+})
+.RequireAuthorization();
+
+// ── POST /api/wishlist  —  add item ──────────────────────────────────────
+app.MapPost("/api/wishlist", async (
+    ProductDbContext db, HttpContext ctx, AddWishlistItemRequest req) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    var product = await db.Products.FindAsync(req.ProductId);
+    if (product == null) return Results.NotFound(new { error = "Product not found." });
+
+    if (req.VariantId.HasValue)
+    {
+        var exists = await db.ProductVariants
+            .AnyAsync(v => v.Id == req.VariantId.Value && v.ProductId == req.ProductId);
+        if (!exists) return Results.BadRequest(new { error = "Variant does not belong to this product." });
+    }
+
+    // Upsert: update note if already in wishlist
+    var existing = await db.WishlistItems.FirstOrDefaultAsync(
+        w => w.UserId == userId && w.ProductId == req.ProductId && w.VariantId == req.VariantId);
+
+    if (existing != null)
+    {
+        existing.Note = req.Note;
+        await db.SaveChangesAsync();
+        return Results.Ok(new { existing.Id, updated = true });
+    }
+
+    var item = new WishlistItem
+    {
+        UserId    = userId,
+        ProductId = req.ProductId,
+        VariantId = req.VariantId,
+        Note      = req.Note,
+        AddedAt   = DateTime.UtcNow,
+    };
+    db.WishlistItems.Add(item);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/wishlist/{item.Id}", new { item.Id });
+})
+.RequireAuthorization();
+
+// ── DELETE /api/wishlist/{id}  —  remove one item ────────────────────────
+app.MapDelete("/api/wishlist/{id:guid}", async (
+    ProductDbContext db, HttpContext ctx, Guid id) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var item = await db.WishlistItems
+        .FirstOrDefaultAsync(w => w.Id == id && w.UserId == userId);
+    if (item == null) return Results.NotFound();
+    db.WishlistItems.Remove(item);
+    await db.SaveChangesAsync();
+    return Results.Ok();
+})
+.RequireAuthorization();
+
+// ── DELETE /api/wishlist  —  clear entire wishlist ────────────────────────
+app.MapDelete("/api/wishlist", async (ProductDbContext db, HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var items = db.WishlistItems.Where(w => w.UserId == userId);
+    db.WishlistItems.RemoveRange(items);
+    await db.SaveChangesAsync();
+    return Results.Ok();
+})
+.RequireAuthorization();
+
+// ── GET /api/wishlist/count  —  badge count ───────────────────────────────
+app.MapGet("/api/wishlist/count", async (ProductDbContext db, HttpContext ctx) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var count = await db.WishlistItems.CountAsync(w => w.UserId == userId);
+    return Results.Ok(new { count });
+})
+.RequireAuthorization();
+
+// ── GET /api/wishlist/check/{productId}  —  is product wishlisted? ────────
+app.MapGet("/api/wishlist/check/{productId:guid}", async (
+    ProductDbContext db, HttpContext ctx, Guid productId, Guid? variantId) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var item = await db.WishlistItems.FirstOrDefaultAsync(
+        w => w.UserId == userId && w.ProductId == productId && w.VariantId == variantId);
+    return Results.Ok(new { wishlisted = item != null, wishlistItemId = item?.Id });
+})
+.RequireAuthorization();
+
+/* ════════════════════════════════════════════════════════════════════════════
    MOD-16 — Product Reviews & Ratings
    ════════════════════════════════════════════════════════════════════════════ */
 
@@ -2093,6 +2212,9 @@ record UpdateProductStatusRequest(
 record SetStockRequest(int StockQuantity, int? LowStockThreshold = null, bool? IsMadeToOrder = null, string? Note = null);
 record AdjustStockRequest(int Delta, string? Note = null);
 record InternalStockRequest(int Quantity, Guid? OrderId = null);
+
+// MOD-17 request records
+record AddWishlistItemRequest(Guid ProductId, Guid? VariantId, string? Note);
 
 // MOD-16 request records
 record CreateReviewRequest(

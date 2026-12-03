@@ -26,6 +26,9 @@ namespace ProductService.Data
         public DbSet<Review> Reviews => Set<Review>();
         public DbSet<ReviewHelpfulVote> ReviewHelpfulVotes => Set<ReviewHelpfulVote>();
 
+        // MOD-17: Wishlist
+        public DbSet<WishlistItem> WishlistItems => Set<WishlistItem>();
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -107,6 +110,27 @@ namespace ProductService.Data
                     .WithMany(r => r.HelpfulVoteRecords)
                     .HasForeignKey(v => v.ReviewId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // MOD-17: WishlistItem
+            modelBuilder.Entity<WishlistItem>(e =>
+            {
+                e.HasKey(w => w.Id);
+                // One entry per (UserId, ProductId, VariantId)
+                e.HasIndex(w => new { w.UserId, w.ProductId, w.VariantId })
+                    .IsUnique()
+                    .HasDatabaseName("IX_WishlistItems_UserId_ProductId_VariantId");
+                e.HasIndex(w => w.UserId)
+                    .HasDatabaseName("IX_WishlistItems_UserId");
+                e.HasOne(w => w.Product)
+                    .WithMany()
+                    .HasForeignKey(w => w.ProductId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                e.HasOne(w => w.Variant)
+                    .WithMany()
+                    .HasForeignKey(w => w.VariantId)
+                    .OnDelete(DeleteBehavior.SetNull)
+                    .IsRequired(false);
             });
 
             base.OnModelCreating(modelBuilder);

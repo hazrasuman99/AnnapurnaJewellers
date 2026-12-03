@@ -680,6 +680,59 @@ namespace ProductService.Migrations
                     b.Navigation("HelpfulVoteRecords");
                 });
 
+            // ── MOD-17 ──────────────────────────────────────────────────────
+
+            modelBuilder.Entity("ProductService.Models.WishlistItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("VariantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_WishlistItems_UserId");
+
+                    b.HasIndex("UserId", "ProductId", "VariantId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_WishlistItems_UserId_ProductId_VariantId");
+
+                    b.ToTable("WishlistItems");
+                });
+
+            modelBuilder.Entity("ProductService.Models.WishlistItem", b =>
+                {
+                    b.HasOne("ProductService.Models.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ProductService.Models.ProductVariant", "Variant")
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Product");
+
+                    b.Navigation("Variant");
+                });
+
 #pragma warning restore 612, 618
         }
     }
