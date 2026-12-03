@@ -20,6 +20,8 @@ namespace OrderService.Data
         public DbSet<CheckoutSession> CheckoutSessions => Set<CheckoutSession>();
         public DbSet<OrderStatusHistory> OrderStatusHistories => Set<OrderStatusHistory>();
         public DbSet<OrderSequenceNumber> OrderSequenceNumbers => Set<OrderSequenceNumber>();
+        public DbSet<Coupon> Coupons => Set<Coupon>();
+        public DbSet<CouponUsage> CouponUsages => Set<CouponUsage>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -46,6 +48,36 @@ namespace OrderService.Data
             {
                 b.ToTable("OrderSequenceNumbers");
                 b.HasKey(s => s.Year);
+            });
+
+            // ── MOD-14: Coupon ──────────────────────────────────────────────
+            modelBuilder.Entity<Coupon>(b =>
+            {
+                b.ToTable("Coupons");
+                b.HasKey(c => c.Id);
+                b.Property(c => c.Code).IsRequired().HasMaxLength(50);
+                b.HasIndex(c => c.Code).IsUnique().HasDatabaseName("IX_Coupons_Code");
+                b.Property(c => c.Value).HasColumnType("numeric(18,2)");
+                b.Property(c => c.MaxDiscountAmount).HasColumnType("numeric(18,2)");
+                b.Property(c => c.MinOrderAmount).HasColumnType("numeric(18,2)").HasDefaultValue(0m);
+                b.Property(c => c.CreatedAt).HasDefaultValueSql("timezone('utc', now())");
+                b.Property(c => c.IsActive).HasDefaultValue(true);
+                b.Property(c => c.Type).HasConversion<int>();
+            });
+
+            // ── MOD-14: CouponUsage ─────────────────────────────────────────
+            modelBuilder.Entity<CouponUsage>(b =>
+            {
+                b.ToTable("CouponUsages");
+                b.HasKey(u => u.Id);
+                b.HasOne(u => u.Coupon)
+                 .WithMany(c => c.Usages)
+                 .HasForeignKey(u => u.CouponId)
+                 .OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(u => u.CouponId).HasDatabaseName("IX_CouponUsages_CouponId");
+                b.HasIndex(u => new { u.CouponId, u.UserId }).HasDatabaseName("IX_CouponUsages_CouponId_UserId");
+                b.Property(u => u.DiscountApplied).HasColumnType("numeric(18,2)");
+                b.Property(u => u.UsedAt).HasDefaultValueSql("timezone('utc', now())");
             });
 
             base.OnModelCreating(modelBuilder);

@@ -7,5 +7,8 @@
         public Guid BillingAddressId { get; set; }
         public string PaymentMethod { get; set; } = "UPI";
         // UPI | Card | NetBanking | COD
+
+        /// <summary>MOD-14: Optional coupon code to apply at checkout.</summary>
+        public string? CouponCode { get; set; }
     }
 }

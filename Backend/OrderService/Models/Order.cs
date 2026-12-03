@@ -26,6 +26,10 @@ public class Order
     public decimal TaxAmount { get; set; }
     public decimal TotalAmount { get; set; }
 
+    // MOD-14: Coupon applied at checkout
+    public Guid? CouponId { get; set; }
+    public string? CouponCode { get; set; }
+
     // Exchange support
     public bool IsExchangeOrder { get; set; }
     public Guid? ExchangedFromOrderId { get; set; }

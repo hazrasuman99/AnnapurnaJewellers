@@ -570,8 +570,26 @@ app.MapPost("/api/orders", async (
         });
     }
 
-    var tax = Math.Round(subTotal * 0.03m, 2);
-    var total = subTotal + tax;
+    // ── MOD-14: Apply coupon ──────────────────────────────────────────────────
+    decimal discountAmount = 0m;
+    Coupon? appliedCoupon = null;
+
+    if (!string.IsNullOrWhiteSpace(dto.CouponCode))
+    {
+        var productIds = orderItems.Select(i => i.ProductId).ToList();
+        var (ok, couponDiscount, couponError) =
+            await EvaluateCoupon(dto.CouponCode, subTotal, userId, productIds, db);
+
+        if (!ok)
+            return Results.BadRequest(new { error = couponError });
+
+        discountAmount = couponDiscount;
+        appliedCoupon  = await db.Coupons
+            .FirstAsync(c => c.Code == dto.CouponCode.Trim().ToUpperInvariant());
+    }
+
+    var tax   = Math.Round((subTotal - discountAmount) * 0.03m, 2);
+    var total = subTotal - discountAmount + tax;
 
     bool isCOD = dto.PaymentMethod == "COD";
 
@@ -595,8 +613,10 @@ app.MapPost("/api/orders", async (
         Status = status,
         SubTotal = subTotal,
         TaxAmount = tax,
-        DiscountAmount = 0,
+        DiscountAmount = discountAmount,
         TotalAmount = total,
+        CouponId   = appliedCoupon?.Id,
+        CouponCode = appliedCoupon?.Code,
         CreatedAt = DateTime.UtcNow,
         Items = orderItems,
         ShippingAddress = await db.CopyAddressSnapshot(dto.ShippingAddressId),
@@ -608,6 +628,20 @@ app.MapPost("/api/orders", async (
     };
 
     db.Orders.Add(order);
+
+    // Record coupon usage
+    if (appliedCoupon is not null)
+    {
+        db.CouponUsages.Add(new CouponUsage
+        {
+            CouponId        = appliedCoupon.Id,
+            UserId          = userId,
+            OrderId         = order.Id,
+            DiscountApplied = discountAmount,
+            UsedAt          = DateTime.UtcNow,
+        });
+    }
+
     await db.SaveChangesAsync();
 
     // 📧 Send order confirmation email (fire-and-forget; never throws)
@@ -617,6 +651,10 @@ app.MapPost("/api/orders", async (
     {
         orderId = order.Id,
         orderNumber = order.OrderNumber,
+        subTotal = order.SubTotal,
+        discountAmount = order.DiscountAmount,
+        couponCode = order.CouponCode,
+        taxAmount = order.TaxAmount,
         amount = order.TotalAmount,
         status = order.Status.ToString(),
         requiresConfirmation,
@@ -2309,7 +2347,198 @@ app.MapPost("/api/admin/orders/{orderId:guid}/refund/complete", async (
 .WithTags("Admin")
 .WithSummary("MOD-11: Admin marks refund as completed (gateway confirmed)");
 
+// ══════════════════════════════════════════════════════════════════════════════
+// MOD-14 — PROMOTIONS & COUPONS
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Admin: create coupon ──────────────────────────────────────────────────────
+app.MapPost("/api/admin/coupons", async (
+    CreateCouponRequest req,
+    HttpContext ctx,
+    OrderDbContext db
+) =>
+{
+    var code = req.Code.Trim().ToUpperInvariant();
+    if (await db.Coupons.AnyAsync(c => c.Code == code))
+        return Results.Conflict(new { error = "Coupon code already exists." });
+
+    var coupon = new Coupon
+    {
+        Code                      = code,
+        Description               = req.Description,
+        Type                      = Enum.Parse<CouponType>(req.Type, true),
+        Value                     = req.Value,
+        MaxDiscountAmount         = req.MaxDiscountAmount,
+        MinOrderAmount            = req.MinOrderAmount ?? 0m,
+        MaxUses                   = req.MaxUses,
+        MaxUsesPerUser            = req.MaxUsesPerUser,
+        ValidFrom                 = req.ValidFrom,
+        ValidUntil                = req.ValidUntil,
+        IsActive                  = true,
+        ApplicableCategoryIdsJson = req.ApplicableCategoryIds is { Count: > 0 }
+                                        ? System.Text.Json.JsonSerializer.Serialize(req.ApplicableCategoryIds)
+                                        : null,
+        ApplicableProductIdsJson  = req.ApplicableProductIds is { Count: > 0 }
+                                        ? System.Text.Json.JsonSerializer.Serialize(req.ApplicableProductIds)
+                                        : null,
+        CreatedBy                 = ctx.User.Identity?.Name ?? "admin",
+        CreatedAt                 = DateTime.UtcNow,
+    };
+
+    db.Coupons.Add(coupon);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/admin/coupons/{coupon.Id}", new { coupon.Id, coupon.Code });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: list coupons ───────────────────────────────────────────────────────
+app.MapGet("/api/admin/coupons", async (bool? activeOnly, OrderDbContext db) =>
+{
+    var q = db.Coupons.AsQueryable();
+    if (activeOnly == true)
+        q = q.Where(c => c.IsActive);
+
+    var list = await q
+        .OrderByDescending(c => c.CreatedAt)
+        .Select(c => new
+        {
+            c.Id, c.Code, c.Description, c.Type, c.Value,
+            c.MinOrderAmount, c.MaxDiscountAmount,
+            c.MaxUses, c.MaxUsesPerUser,
+            c.ValidFrom, c.ValidUntil, c.IsActive,
+            UsageCount = c.Usages.Count,
+        })
+        .ToListAsync();
+
+    return Results.Ok(list);
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: get single coupon ──────────────────────────────────────────────────
+app.MapGet("/api/admin/coupons/{id:guid}", async (Guid id, OrderDbContext db) =>
+{
+    var c = await db.Coupons
+        .Include(c => c.Usages)
+        .FirstOrDefaultAsync(c => c.Id == id);
+
+    if (c is null) return Results.NotFound();
+
+    return Results.Ok(new
+    {
+        c.Id, c.Code, c.Description, c.Type, c.Value,
+        c.MinOrderAmount, c.MaxDiscountAmount,
+        c.MaxUses, c.MaxUsesPerUser,
+        c.ValidFrom, c.ValidUntil, c.IsActive,
+        c.ApplicableCategoryIdsJson, c.ApplicableProductIdsJson,
+        UsageCount = c.Usages.Count,
+        RecentUsages = c.Usages.OrderByDescending(u => u.UsedAt).Take(10)
+            .Select(u => new { u.UserId, u.OrderId, u.DiscountApplied, u.UsedAt }),
+    });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: toggle active / deactivate ────────────────────────────────────────
+app.MapPatch("/api/admin/coupons/{id:guid}", async (Guid id, PatchCouponRequest req, OrderDbContext db) =>
+{
+    var coupon = await db.Coupons.FindAsync(id);
+    if (coupon is null) return Results.NotFound();
+
+    if (req.IsActive.HasValue)   coupon.IsActive   = req.IsActive.Value;
+    if (req.ValidUntil.HasValue) coupon.ValidUntil = req.ValidUntil.Value;
+    if (req.MaxUses.HasValue)    coupon.MaxUses    = req.MaxUses.Value;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { coupon.Id, coupon.Code, coupon.IsActive });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Admin: delete coupon ──────────────────────────────────────────────────────
+app.MapDelete("/api/admin/coupons/{id:guid}", async (Guid id, OrderDbContext db) =>
+{
+    var coupon = await db.Coupons.FindAsync(id);
+    if (coupon is null) return Results.NotFound();
+    db.Coupons.Remove(coupon);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Customer: validate & preview coupon (before placing order) ───────────────
+// POST /api/coupons/validate   { "code": "DIWALI20", "subtotal": 25000, "productIds": [...] }
+app.MapPost("/api/coupons/validate", async (
+    ValidateCouponRequest req,
+    HttpContext ctx,
+    OrderDbContext db
+) =>
+{
+    var userId = Guid.Parse(ctx.User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+    var (ok, discount, error) = await EvaluateCoupon(req.Code, req.Subtotal, userId, req.ProductIds, db);
+    if (!ok)
+        return Results.BadRequest(new { error });
+
+    return Results.Ok(new { code = req.Code.ToUpperInvariant(), discountAmount = discount });
+})
+.RequireAuthorization();
+
 app.Run();
+
+// ── Coupon evaluation helper (shared by validate + checkout) ─────────────────
+static async Task<(bool ok, decimal discount, string? error)> EvaluateCoupon(
+    string code,
+    decimal subtotal,
+    Guid userId,
+    List<Guid>? productIds,
+    OrderDbContext db)
+{
+    var coupon = await db.Coupons
+        .Include(c => c.Usages)
+        .FirstOrDefaultAsync(c => c.Code == code.Trim().ToUpperInvariant() && c.IsActive);
+
+    if (coupon is null)
+        return (false, 0, "Invalid or inactive coupon code.");
+
+    var now = DateTime.UtcNow;
+    if (coupon.ValidFrom.HasValue && now < coupon.ValidFrom)
+        return (false, 0, "Coupon is not yet valid.");
+    if (coupon.ValidUntil.HasValue && now > coupon.ValidUntil)
+        return (false, 0, "Coupon has expired.");
+    if (subtotal < coupon.MinOrderAmount)
+        return (false, 0, $"Minimum order amount ₹{coupon.MinOrderAmount:N0} required.");
+
+    // Global usage check
+    if (coupon.MaxUses.HasValue && coupon.Usages.Count >= coupon.MaxUses)
+        return (false, 0, "Coupon usage limit reached.");
+
+    // Per-user check
+    if (coupon.MaxUsesPerUser.HasValue)
+    {
+        var userCount = coupon.Usages.Count(u => u.UserId == userId);
+        if (userCount >= coupon.MaxUsesPerUser)
+            return (false, 0, "You have already used this coupon the maximum number of times.");
+    }
+
+    // Product/category scope (optional — if no restriction, applies to all)
+    if (!string.IsNullOrWhiteSpace(coupon.ApplicableProductIdsJson) && productIds?.Count > 0)
+    {
+        var allowed = System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(coupon.ApplicableProductIdsJson)!;
+        if (!productIds.Any(id => allowed.Contains(id)))
+            return (false, 0, "Coupon is not applicable to the items in your cart.");
+    }
+
+    // Calculate discount
+    decimal discount = coupon.Type switch
+    {
+        CouponType.Flat       => Math.Min(coupon.Value, subtotal),
+        CouponType.Percentage => Math.Round(subtotal * coupon.Value / 100m, 2),
+        CouponType.FreeShipping => 0m, // shipping not modelled yet
+        _ => 0m,
+    };
+
+    if (coupon.MaxDiscountAmount.HasValue)
+        discount = Math.Min(discount, coupon.MaxDiscountAmount.Value);
+
+    return (true, discount, null);
+}
 
 record CancelOrderRequest(string? Reason);
 record ReturnOrderRequest(string? Reason);
@@ -2369,3 +2598,21 @@ record PriceBreakupDto(
     decimal TotalGst,
     decimal FinalPrice
 );
+// ── MOD-14 request records ────────────────────────────────────────────────────
+record CreateCouponRequest(
+    string Code,
+    string? Description,
+    string Type,           // Flat | Percentage | FreeShipping
+    decimal Value,
+    decimal? MaxDiscountAmount,
+    decimal? MinOrderAmount,
+    int? MaxUses,
+    int? MaxUsesPerUser,
+    DateTime? ValidFrom,
+    DateTime? ValidUntil,
+    List<Guid>? ApplicableCategoryIds,
+    List<Guid>? ApplicableProductIds
+);
+
+record PatchCouponRequest(bool? IsActive, DateTime? ValidUntil, int? MaxUses);
+record ValidateCouponRequest(string Code, decimal Subtotal, List<Guid>? ProductIds);
