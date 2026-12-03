@@ -63,6 +63,16 @@ public class PriceRefreshService
     }
 
     /// <summary>
+    /// Re-calculates FinalPrice for a single variant.
+    /// Used by GemstoneRateService after a gemstone rate change.
+    /// </summary>
+    public async Task RefreshVariantPriceAsync(ProductVariant variant)
+    {
+        variant.FinalPrice = await PriceCalculator.CalculateAsync(_db, variant);
+        await _db.SaveChangesAsync();
+    }
+
+    /// <summary>
     /// Re-calculates FinalPrice for a single specific purity (backward compat helper).
     /// </summary>
     public async Task RefreshPricesForBasePurityAsync(Guid purityId)

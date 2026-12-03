@@ -7,6 +7,7 @@ using ProductService.Data;
 using ProductService.Data.Enums;
 using ProductService.DTOs;
 using ProductService.Models;
+using ProductService.Pricing;
 using ProductService.Service;
 using System;
 using System.Net.Http.Headers;
@@ -66,6 +67,7 @@ builder.Services.AddHttpClient("ImageService", (sp, client) =>
 builder.Services.AddScoped<PriceRefreshService>();
 builder.Services.AddScoped<MarketRateService>();
 builder.Services.AddScoped<DiamondRateService>();
+builder.Services.AddScoped<GemstoneRateService>();
 
 
 // -------------------- DATABASE --------------------
@@ -879,6 +881,324 @@ app.MapGet("/api/admin/diamond-rates/lookup", async (
 
 
 
+
+// ══════════════════════════════════════════════════════════════════════════════
+// MOD-03: Product Catalogue & Variant Management
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Catalogue browsing with rich filters (PRD MOD-03 FR-03-01 to FR-03-04) ──
+app.MapGet("/api/catalogue", async (
+    string? search,
+    Guid? categoryId,
+    Guid? metalId,
+    decimal? minPrice,
+    decimal? maxPrice,
+    decimal? minWeight,
+    decimal? maxWeight,
+    string? sortBy,       // "price_asc" | "price_desc" | "name_asc" | "newest"
+    int page = 1,
+    int pageSize = 20,
+    ProductDbContext db
+) =>
+{
+    pageSize = Math.Clamp(pageSize, 1, 100);
+    page     = Math.Max(1, page);
+
+    var query = db.Products
+        .Include(p => p.Images)
+        .Include(p => p.Variants)
+            .ThenInclude(v => v.MetalPurity)
+                .ThenInclude(mp => mp.Metal)
+        .Include(p => p.Category)
+        .AsQueryable();
+
+    if (!string.IsNullOrWhiteSpace(search))
+        query = query.Where(p => p.Name.ToLower().Contains(search.ToLower())
+                              || p.Description.ToLower().Contains(search.ToLower()));
+
+    if (categoryId.HasValue)
+        query = query.Where(p => p.CategoryId == categoryId);
+
+    if (metalId.HasValue)
+        query = query.Where(p =>
+            p.Variants.Any(v => v.MetalPurity.MetalId == metalId));
+
+    if (minPrice.HasValue)
+        query = query.Where(p =>
+            p.Variants.Any(v => v.FinalPrice >= minPrice));
+
+    if (maxPrice.HasValue)
+        query = query.Where(p =>
+            p.Variants.Any(v => v.FinalPrice <= maxPrice));
+
+    if (minWeight.HasValue)
+        query = query.Where(p =>
+            p.Variants.Any(v => v.WeightInGrams >= minWeight));
+
+    if (maxWeight.HasValue)
+        query = query.Where(p =>
+            p.Variants.Any(v => v.WeightInGrams <= maxWeight));
+
+    // Sort
+    query = sortBy switch
+    {
+        "price_asc"  => query.OrderBy(p => p.Variants.Min(v => v.FinalPrice)),
+        "price_desc" => query.OrderByDescending(p => p.Variants.Max(v => v.FinalPrice)),
+        "name_asc"   => query.OrderBy(p => p.Name),
+        _            => query.OrderByDescending(p => p.Id) // "newest" default
+    };
+
+    var total = await query.CountAsync();
+
+    var products = await query
+        .Skip((page - 1) * pageSize)
+        .Take(pageSize)
+        .Select(p => new ProductListItemDto
+        {
+            ProductId      = p.Id,
+            Name           = p.Name,
+            Category       = p.Category.Name,
+            PrimaryImageUrl = p.Images
+                .Where(i => i.IsPrimary)
+                .Select(i => i.ImageUrl)
+                .FirstOrDefault() ?? "",
+            StartingPrice  = p.Variants
+                .OrderBy(v => v.FinalPrice)
+                .Select(v => v.FinalPrice)
+                .First()
+        })
+        .ToListAsync();
+
+    return Results.Ok(new
+    {
+        total,
+        page,
+        pageSize,
+        totalPages = (int)Math.Ceiling((double)total / pageSize),
+        items = products
+    });
+});
+
+// ── Add gemstone component to a variant (ADMIN) ──────────────────────────────
+app.MapPost("/api/admin/variants/{variantId:guid}/gemstones", async (
+    Guid variantId,
+    AddVariantGemstoneRequest req,
+    ProductDbContext db,
+    PriceRefreshService refresh
+) =>
+{
+    var variant = await db.ProductVariants.FindAsync(variantId);
+    if (variant == null)
+        return Results.NotFound("Variant not found");
+
+    // Verify rate exists
+    var rateExists = await db.GemstoneRates
+        .AnyAsync(r => r.GemstoneType == req.GemstoneType.Trim()
+                    && r.Quality == req.Quality.Trim());
+    if (!rateExists)
+        return Results.BadRequest(
+            $"Gemstone rate not set for {req.GemstoneType}/{req.Quality}. " +
+            "Add rate via POST /api/admin/gemstone-rates first.");
+
+    db.VariantGemstones.Add(new VariantGemstone
+    {
+        Id               = Guid.NewGuid(),
+        ProductVariantId = variantId,
+        GemstoneType     = req.GemstoneType.Trim(),
+        Quality          = req.Quality.Trim(),
+        WeightInRatti    = req.WeightInRatti,
+        Quantity         = req.Quantity
+    });
+
+    await db.SaveChangesAsync();
+
+    // Recalculate price with the new gemstone
+    variant.FinalPrice = await PriceCalculator.CalculateAsync(db, variant);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { variantId, newFinalPrice = variant.FinalPrice });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── List gemstone components of a variant ────────────────────────────────────
+app.MapGet("/api/variants/{variantId:guid}/gemstones", async (
+    Guid variantId,
+    ProductDbContext db
+) =>
+{
+    var gemstones = await db.VariantGemstones
+        .Where(g => g.ProductVariantId == variantId)
+        .Select(g => new
+        {
+            g.Id,
+            g.GemstoneType,
+            g.Quality,
+            g.WeightInRatti,
+            g.Quantity
+        })
+        .ToListAsync();
+
+    return Results.Ok(gemstones);
+});
+
+// ── Remove gemstone component from a variant (ADMIN) ─────────────────────────
+app.MapDelete("/api/admin/variants/{variantId:guid}/gemstones/{gemstoneId:guid}",
+async (
+    Guid variantId,
+    Guid gemstoneId,
+    ProductDbContext db,
+    PriceRefreshService refresh
+) =>
+{
+    var gemstone = await db.VariantGemstones
+        .FirstOrDefaultAsync(g => g.Id == gemstoneId && g.ProductVariantId == variantId);
+
+    if (gemstone == null)
+        return Results.NotFound();
+
+    db.VariantGemstones.Remove(gemstone);
+    await db.SaveChangesAsync();
+
+    var variant = await db.ProductVariants.FindAsync(variantId);
+    if (variant != null)
+    {
+        variant.FinalPrice = await PriceCalculator.CalculateAsync(db, variant);
+        await db.SaveChangesAsync();
+    }
+
+    return Results.Ok(new { variantId, newFinalPrice = variant?.FinalPrice });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Gemstone rate management (ADMIN) ─────────────────────────────────────────
+app.MapPost("/api/admin/gemstone-rates", async (
+    UpsertGemstoneRateRequest req,
+    GemstoneRateService service
+) =>
+{
+    await service.UpsertRateAsync(
+        req.GemstoneType,
+        req.Quality,
+        req.RatePerUnit,
+        req.RateUnit
+    );
+
+    return Results.Ok($"Gemstone rate updated: {req.GemstoneType} ({req.Quality})");
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+app.MapGet("/api/admin/gemstone-rates", async (GemstoneRateService service) =>
+{
+    var rates = await service.GetAllRatesAsync();
+    return Results.Ok(rates.Select(r => new
+    {
+        r.Id,
+        r.GemstoneType,
+        r.Quality,
+        r.RatePerUnit,
+        r.RateUnit,
+        r.UpdatedAt
+    }));
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Delete a product variant (ADMIN) ─────────────────────────────────────────
+app.MapDelete("/api/admin/products/{productId:guid}/variants/{variantId:guid}",
+async (Guid productId, Guid variantId, ProductDbContext db) =>
+{
+    var variant = await db.ProductVariants
+        .FirstOrDefaultAsync(v => v.Id == variantId && v.ProductId == productId);
+
+    if (variant == null)
+        return Results.NotFound();
+
+    // Ensure at least one variant remains
+    var variantCount = await db.ProductVariants
+        .CountAsync(v => v.ProductId == productId);
+
+    if (variantCount <= 1)
+        return Results.BadRequest("Cannot delete the only variant of a product");
+
+    db.ProductVariants.Remove(variant);
+    await db.SaveChangesAsync();
+
+    return Results.Ok("Variant deleted");
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Delete a product image (ADMIN) ───────────────────────────────────────────
+app.MapDelete("/api/admin/products/{productId:guid}/images/{imageId:guid}",
+async (Guid productId, Guid imageId, ProductDbContext db) =>
+{
+    var image = await db.ProductImages
+        .FirstOrDefaultAsync(i => i.Id == imageId && i.ProductId == productId);
+
+    if (image == null)
+        return Results.NotFound();
+
+    db.ProductImages.Remove(image);
+    await db.SaveChangesAsync();
+
+    return Results.Ok("Image deleted");
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Set primary image (ADMIN) ─────────────────────────────────────────────────
+app.MapPatch("/api/admin/products/{productId:guid}/images/{imageId:guid}/primary",
+async (Guid productId, Guid imageId, ProductDbContext db) =>
+{
+    var images = await db.ProductImages
+        .Where(i => i.ProductId == productId)
+        .ToListAsync();
+
+    var target = images.FirstOrDefault(i => i.Id == imageId);
+    if (target == null)
+        return Results.NotFound();
+
+    foreach (var img in images) img.IsPrimary = false;
+    target.IsPrimary = true;
+
+    await db.SaveChangesAsync();
+    return Results.Ok("Primary image updated");
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Update product metadata (ADMIN) ──────────────────────────────────────────
+app.MapPatch("/api/admin/products/{productId:guid}", async (
+    Guid productId,
+    UpdateProductRequest req,
+    ProductDbContext db
+) =>
+{
+    var product = await db.Products.FindAsync(productId);
+    if (product == null)
+        return Results.NotFound();
+
+    product.Name        = req.Name.Trim();
+    product.Description = req.Description.Trim();
+    product.CategoryId  = req.CategoryId;
+
+    await db.SaveChangesAsync();
+    return Results.Ok("Product updated");
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Delete a product (ADMIN) ──────────────────────────────────────────────────
+app.MapDelete("/api/admin/products/{productId:guid}", async (
+    Guid productId,
+    ProductDbContext db
+) =>
+{
+    var product = await db.Products.FindAsync(productId);
+    if (product == null)
+        return Results.NotFound();
+
+    db.Products.Remove(product);
+    await db.SaveChangesAsync();
+
+    return Results.Ok("Product deleted");
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
 
 // -------------------- SEED (DEV ONLY) --------------------
 if (app.Environment.IsDevelopment())

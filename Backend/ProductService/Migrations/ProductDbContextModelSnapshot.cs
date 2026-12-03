@@ -283,6 +283,37 @@ namespace ProductService.Migrations
                     b.ToTable("GemstoneRates");
                 });
 
+            modelBuilder.Entity("ProductService.Models.VariantGemstone", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProductVariantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GemstoneType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Quality")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("WeightInRatti")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("Quantity")
+                        .HasDefaultValue(1)
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductVariantId");
+
+                    b.ToTable("VariantGemstones");
+                });
+
             modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
                 {
                     b.Property<Guid>("Id")
@@ -393,6 +424,17 @@ namespace ProductService.Migrations
                 });
 
             modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductVariant", "ProductVariant")
+                        .WithMany()
+                        .HasForeignKey("ProductVariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductVariant");
+                });
+
+            modelBuilder.Entity("ProductService.Models.VariantGemstone", b =>
                 {
                     b.HasOne("ProductService.Models.ProductVariant", "ProductVariant")
                         .WithMany()

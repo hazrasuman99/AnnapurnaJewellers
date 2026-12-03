@@ -49,10 +49,33 @@ public static class PriceCalculator
             return new DiamondInput(d.Carat, rate.RatePerCarat);
         }).ToList();
 
-        // ── 3. Gemstone components (via VariantGemstones if the table exists) ─
-        // For now we pass an empty list; VariantGemstone join table will be added
-        // in the next schema migration (similar to VariantDiamond).
-        var gemstoneInputs = new List<GemstoneInput>();
+        // ── 3. Gemstone components ─────────────────────────────────────────
+        var gemstones = await db.VariantGemstones
+            .Where(g => g.ProductVariantId == variant.Id)
+            .AsNoTracking()
+            .ToListAsync();
+
+        var gemstoneRates = gemstones.Count > 0
+            ? await db.GemstoneRates.AsNoTracking().ToListAsync()
+            : [];
+
+        var gemstoneInputs = gemstones.Select(g =>
+        {
+            var rate = gemstoneRates
+                .Where(r => r.GemstoneType == g.GemstoneType && r.Quality == g.Quality)
+                .OrderByDescending(r => r.UpdatedAt)
+                .FirstOrDefault()
+                ?? throw new InvalidOperationException(
+                    $"Gemstone rate not found for {g.GemstoneType}/{g.Quality}");
+
+            // If rate is per Carat, convert weight from Ratti → Carat
+            const decimal RattiToCarat = 0.6075m;
+            var weightInRateUnit = rate.RateUnit == "Carat"
+                ? g.WeightInRatti * RattiToCarat
+                : g.WeightInRatti;
+
+            return new GemstoneInput(weightInRateUnit, rate.RatePerUnit);
+        }).ToList();
 
         // ── 4. Build PriceInput ───────────────────────────────────────────
         var input = new PriceInput
@@ -115,6 +138,33 @@ public static class PriceCalculator
             return new DiamondInput(d.Carat, rate.RatePerCarat);
         }).ToList();
 
+        // Gemstones
+        var gemstones = await db.VariantGemstones
+            .Where(g => g.ProductVariantId == variant.Id)
+            .AsNoTracking()
+            .ToListAsync();
+
+        var gemstoneRates = gemstones.Count > 0
+            ? await db.GemstoneRates.AsNoTracking().ToListAsync()
+            : [];
+
+        var gemstoneInputs = gemstones.Select(g =>
+        {
+            var rate = gemstoneRates
+                .Where(r => r.GemstoneType == g.GemstoneType && r.Quality == g.Quality)
+                .OrderByDescending(r => r.UpdatedAt)
+                .FirstOrDefault()
+                ?? throw new InvalidOperationException(
+                    $"Gemstone rate not found for {g.GemstoneType}/{g.Quality}");
+
+            const decimal RattiToCarat = 0.6075m;
+            var weight = rate.RateUnit == "Carat"
+                ? g.WeightInRatti * RattiToCarat
+                : g.WeightInRatti;
+
+            return new GemstoneInput(weight, rate.RatePerUnit);
+        }).ToList();
+
         return PriceEngine.Calculate(new PriceInput
         {
             MetalWeightInGrams  = variant.WeightInGrams,
@@ -122,7 +172,7 @@ public static class PriceCalculator
             MakingChargePerGram = variant.MakingChargePerGram,
             WastagePercentage   = variant.WastagePercentage,
             Diamonds            = diamondInputs,
-            Gemstones           = [],
+            Gemstones           = gemstoneInputs,
             GstMetalPercentage  = 3m,
             GstMakingPercentage = 5m
         });
