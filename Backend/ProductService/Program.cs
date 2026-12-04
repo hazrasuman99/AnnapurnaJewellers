@@ -570,9 +570,7 @@ app.MapGet("/api/products/search", async (
         "price_asc"  => query.OrderBy(p => p.Variants.Min(v => v.FinalPrice)),
         "price_desc" => query.OrderByDescending(p => p.Variants.Min(v => v.FinalPrice)),
         "newest"     => query.OrderByDescending(p => p.PublishAt ?? DateTime.MinValue),
-        _            => tsQuery != null
-                        ? query.OrderByDescending(p => p.SearchVector!.Rank(tsQuery))
-                        : query.OrderBy(p => p.Name),
+        _            => query.OrderBy(p => p.Name),
     };
 
     var products = await sorted
