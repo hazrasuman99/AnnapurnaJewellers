@@ -4146,6 +4146,13 @@ app.MapGet("/api/admin/analytics/funnel", async (OrderDbContext db) =>
 })
 .RequireAuthorization();
 
+// ── Run DB migrations before starting ───────────────────────────────────────
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<OrderDbContext>();
+    await db.Database.MigrateAsync();
+}
+
 app.Run();
 
 // ── Coupon evaluation helper (shared by validate + checkout) ─────────────────

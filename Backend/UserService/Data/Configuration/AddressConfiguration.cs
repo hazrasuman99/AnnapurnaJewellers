@@ -50,7 +50,7 @@ namespace UserService.Data.Configuration
             builder.Property(a => a.CreatedAt);
 
             builder.HasOne(a => a.User)
-                   .WithMany()
+                   .WithMany(u => u.Addresses)
                    .HasForeignKey(a => a.UserId)
                    .OnDelete(DeleteBehavior.Cascade);
 
