@@ -1,9 +1,4 @@
-type Profile = {
-  name: string;
-  relationship: string;
-  ringSize?: string;
-  bangleSize?: string;
-};
+import { FamilyProfile as Profile } from "../types/familyProfile";
 
 const FamilyProfileCard = ({ profile }: { profile: Profile }) => {
   return (

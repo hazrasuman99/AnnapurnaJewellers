@@ -3,7 +3,7 @@ import { Address } from "../types/address";
 interface Props {
   address: Address;
   onEdit?: (address: Address) => void;
-  onDelete?: (id: string) => void;
+  onDelete?: (id: string) => void | Promise<void>;
 }
 
 const AddressCard = ({ address, onEdit, onDelete }: Props) => {

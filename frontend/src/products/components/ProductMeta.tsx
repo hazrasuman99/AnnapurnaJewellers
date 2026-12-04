@@ -1,12 +1,9 @@
-import { Product } from "../types/product";
+import { ProductDetails } from "../../services/productApi";
 
-const ProductMeta = ({ product }: { product: Product }) => {
+const ProductMeta = ({ product }: { product: Pick<ProductDetails, "category"> }) => {
   return (
     <div className="mt-4 space-y-1 text-sm text-gray-600">
-      <p>Jewellery Type: {product.jewelleryType}</p>
-      <p>Metal: {product.metalType}</p>
-      {product.purity && <p>Purity: {product.purity}</p>}
-      {product.stoneType && <p>Stone: {product.stoneType}</p>}
+      <p>Category: {product.category}</p>
     </div>
   );
 };

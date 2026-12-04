@@ -46,7 +46,7 @@ export const getProductReviews = (productId: string): Promise<Review[]> =>
 
 export const submitReview = (
   productId: string,
-  payload: { rating: number; title?: string; body?: string; mediaUrls?: string[] }
+  payload: { rating: number; title?: string; body?: string; mediaUrls?: string[]; orderId?: string }
 ) => api.post(`/products/${productId}/reviews`, payload);
 
 export const voteHelpful = (productId: string, reviewId: string) =>
