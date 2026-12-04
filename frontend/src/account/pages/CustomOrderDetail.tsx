@@ -163,7 +163,7 @@ export default function CustomOrderDetail() {
           <p className="text-3xl font-bold text-amber-800">
             ₹{order.quoteAmount.toLocaleString("en-IN")}
           </p>
-          {order.status === "QuoteSent" && (
+          {order.status === "Quoted" && (
             <p className="text-sm text-amber-700 mt-2">
               Please contact us to confirm this order and proceed with payment.
             </p>
