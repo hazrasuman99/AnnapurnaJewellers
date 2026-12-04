@@ -41,6 +41,8 @@ import AdminGoldSchemeDetail from "../admin/pages/AdminGoldSchemeDetail";
 import AdminCoupons from "../admin/pages/AdminCoupons";
 import AdminAnalytics from "../admin/pages/AdminAnalytics";
 import AdminNotifications from "../admin/pages/AdminNotifications";
+import AdminCustomOrders from "../admin/pages/AdminCustomOrders";
+import AdminCustomOrderDetail from "../admin/pages/AdminCustomOrderDetail";
 
 // ===== Products =====
 import Products from "../pages/Products";
@@ -126,6 +128,8 @@ export default function AppRoutes() {
           {/* Customers */}
           <Route path="gold-schemes" element={<AdminGoldSchemes />} />
           <Route path="gold-schemes/:schemeId" element={<AdminGoldSchemeDetail />} />
+          <Route path="custom-orders" element={<AdminCustomOrders />} />
+          <Route path="custom-orders/:orderId" element={<AdminCustomOrderDetail />} />
           <Route path="reviews" element={<AdminReviews />} />
 
           {/* Communications */}

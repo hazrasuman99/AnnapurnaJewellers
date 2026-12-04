@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import api from "../../utils/axios";
 
 type ExperienceMode = "default" | "festive" | "winter" | "occasion";
-const API_BASE = "http://localhost:5002";
 
 export default function AdminDashboard() {
   const [liveMode, setLiveMode] = useState<ExperienceMode>("default");
@@ -12,15 +12,9 @@ export default function AdminDashboard() {
      Load LIVE mode (read-only)
      -------------------------------- */
   useEffect(() => {
-    fetch(`${API_BASE}/api/site/experience`)
+    api.get("/site/experience")
       .then((res) => {
-        if (!res.ok) throw new Error("Failed to load experience");
-        return res.json();
-      })
-      .then((data) => {
-        if (data?.mode) {
-          setLiveMode(data.mode);
-        }
+        if (res.data?.mode) setLiveMode(res.data.mode);
       })
       .catch(() => {
         setError("⚠️ Failed to load site experience");

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../contexts/AuthContext";
 
 type NavItem = { label: string; to: string; icon: string; end?: boolean };
 
@@ -109,7 +109,7 @@ export default function AdminLayout() {
                       to={item.to}
                       end={item.end}
                       onClick={() => setSidebarOpen(false)}
-                      className={({ isActive }) =>
+                      className={({ isActive }: { isActive: boolean }) =>
                         [
                           "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
                           isActive
