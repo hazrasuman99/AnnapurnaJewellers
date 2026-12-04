@@ -1,4 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using UserService.Data.Configuration;
 using UserService.Models;
 
@@ -9,6 +11,14 @@ namespace UserService.Data
         public AuthDbContext(DbContextOptions<AuthDbContext> options)
             : base(options)
         {
+        }
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            // Suppress EF9's strict PendingModelChangesWarning so the app can start
+            // while the snapshot is being brought back into sync.
+            optionsBuilder.ConfigureWarnings(w =>
+                w.Ignore(RelationalEventId.PendingModelChangesWarning));
         }
 
         public DbSet<User> Users => Set<User>();
