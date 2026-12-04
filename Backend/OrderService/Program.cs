@@ -4230,6 +4230,65 @@ app.MapGet("/api/admin/analytics/funnel", async (OrderDbContext db) =>
 
 app.Run();
 
+// ── Coupon evaluation helper (shared by validate + checkout) ─────────────────
+// NOTE: must be a top-level statement — placed BEFORE all record declarations
+static async Task<(bool ok, decimal discount, string? error)> EvaluateCoupon(
+    string code,
+    decimal subtotal,
+    Guid userId,
+    List<Guid>? productIds,
+    OrderDbContext db)
+{
+    var coupon = await db.Coupons
+        .Include(c => c.Usages)
+        .FirstOrDefaultAsync(c => c.Code == code.Trim().ToUpperInvariant() && c.IsActive);
+
+    if (coupon is null)
+        return (false, 0, "Invalid or inactive coupon code.");
+
+    var now = DateTime.UtcNow;
+    if (coupon.ValidFrom.HasValue && now < coupon.ValidFrom)
+        return (false, 0, "Coupon is not yet valid.");
+    if (coupon.ValidUntil.HasValue && now > coupon.ValidUntil)
+        return (false, 0, "Coupon has expired.");
+    if (subtotal < coupon.MinOrderAmount)
+        return (false, 0, $"Minimum order amount ₹{coupon.MinOrderAmount:N0} required.");
+
+    // Global usage check
+    if (coupon.MaxUses.HasValue && coupon.Usages.Count >= coupon.MaxUses)
+        return (false, 0, "Coupon usage limit reached.");
+
+    // Per-user check
+    if (coupon.MaxUsesPerUser.HasValue)
+    {
+        var userCount = coupon.Usages.Count(u => u.UserId == userId);
+        if (userCount >= coupon.MaxUsesPerUser)
+            return (false, 0, "You have already used this coupon the maximum number of times.");
+    }
+
+    // Product/category scope (optional — if no restriction, applies to all)
+    if (!string.IsNullOrWhiteSpace(coupon.ApplicableProductIdsJson) && productIds?.Count > 0)
+    {
+        var allowed = System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(coupon.ApplicableProductIdsJson)!;
+        if (!productIds.Any(id => allowed.Contains(id)))
+            return (false, 0, "Coupon is not applicable to the items in your cart.");
+    }
+
+    // Calculate discount
+    decimal discount = coupon.Type switch
+    {
+        CouponType.Flat       => Math.Min(coupon.Value, subtotal),
+        CouponType.Percentage => Math.Round(subtotal * coupon.Value / 100m, 2),
+        CouponType.FreeShipping => 0m, // shipping not modelled yet
+        _ => 0m,
+    };
+
+    if (coupon.MaxDiscountAmount.HasValue)
+        discount = Math.Min(discount, coupon.MaxDiscountAmount.Value);
+
+    return (true, discount, null);
+}
+
 // ── Moved records (must follow app.Run() in minimal API files) ───────────────
 
 // Field names match the frontend's CreateCustomOrderPayload interface
@@ -4326,64 +4385,6 @@ record RedeemGoldSchemeRequest(
 record CancelGoldSchemeRequest(string Reason);
 record BulkStatusUpdateRequest(List<Guid> OrderIds, string NewStatus);
 record UpdateCustomOrderNotesRequest(string? AdminNotes);
-
-// ── Coupon evaluation helper (shared by validate + checkout) ─────────────────
-static async Task<(bool ok, decimal discount, string? error)> EvaluateCoupon(
-    string code,
-    decimal subtotal,
-    Guid userId,
-    List<Guid>? productIds,
-    OrderDbContext db)
-{
-    var coupon = await db.Coupons
-        .Include(c => c.Usages)
-        .FirstOrDefaultAsync(c => c.Code == code.Trim().ToUpperInvariant() && c.IsActive);
-
-    if (coupon is null)
-        return (false, 0, "Invalid or inactive coupon code.");
-
-    var now = DateTime.UtcNow;
-    if (coupon.ValidFrom.HasValue && now < coupon.ValidFrom)
-        return (false, 0, "Coupon is not yet valid.");
-    if (coupon.ValidUntil.HasValue && now > coupon.ValidUntil)
-        return (false, 0, "Coupon has expired.");
-    if (subtotal < coupon.MinOrderAmount)
-        return (false, 0, $"Minimum order amount ₹{coupon.MinOrderAmount:N0} required.");
-
-    // Global usage check
-    if (coupon.MaxUses.HasValue && coupon.Usages.Count >= coupon.MaxUses)
-        return (false, 0, "Coupon usage limit reached.");
-
-    // Per-user check
-    if (coupon.MaxUsesPerUser.HasValue)
-    {
-        var userCount = coupon.Usages.Count(u => u.UserId == userId);
-        if (userCount >= coupon.MaxUsesPerUser)
-            return (false, 0, "You have already used this coupon the maximum number of times.");
-    }
-
-    // Product/category scope (optional — if no restriction, applies to all)
-    if (!string.IsNullOrWhiteSpace(coupon.ApplicableProductIdsJson) && productIds?.Count > 0)
-    {
-        var allowed = System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(coupon.ApplicableProductIdsJson)!;
-        if (!productIds.Any(id => allowed.Contains(id)))
-            return (false, 0, "Coupon is not applicable to the items in your cart.");
-    }
-
-    // Calculate discount
-    decimal discount = coupon.Type switch
-    {
-        CouponType.Flat       => Math.Min(coupon.Value, subtotal),
-        CouponType.Percentage => Math.Round(subtotal * coupon.Value / 100m, 2),
-        CouponType.FreeShipping => 0m, // shipping not modelled yet
-        _ => 0m,
-    };
-
-    if (coupon.MaxDiscountAmount.HasValue)
-        discount = Math.Min(discount, coupon.MaxDiscountAmount.Value);
-
-    return (true, discount, null);
-}
 
 record CancelOrderRequest(string? Reason);
 record ReturnOrderRequest(string? Reason);

@@ -1075,9 +1075,9 @@ app.MapGet("/api/catalogue", async (
     decimal? minWeight,
     decimal? maxWeight,
     string? sortBy,       // "price_asc" | "price_desc" | "name_asc" | "newest"
+    ProductDbContext db,
     int page = 1,
-    int pageSize = 20,
-    ProductDbContext db
+    int pageSize = 20
 ) =>
 {
     pageSize = Math.Clamp(pageSize, 1, 100);
@@ -1467,9 +1467,9 @@ app.MapGet("/api/admin/products", async (
     string? status,
     string? search,
     Guid? categoryId,
+    ProductDbContext db,
     int page = 1,
-    int pageSize = 50,
-    ProductDbContext db
+    int pageSize = 50
 ) =>
 {
     pageSize = Math.Clamp(pageSize, 1, 200);
@@ -1570,7 +1570,7 @@ async Task UpdateProductStatusFromStock(ProductDbContext db, ProductVariant vari
     if (product is null) return;
 
     // Don't touch Draft / ComingSoon / Discontinued
-    var managed = new[] { (int)ProductStatus.Available, (int)ProductStatus.LowStock, (int)ProductStatus.OutOfStock, (int)ProductStatus.MadeToOrder };
+    var managed = new[] { ProductStatus.Available, ProductStatus.LowStock, ProductStatus.OutOfStock, ProductStatus.MadeToOrder };
     if (!managed.Contains(product.Status)) return;
 
     if (variant.IsMadeToOrder)
