@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.IdentityModel.Tokens;
 using NotificationService.BackgroundJobs;
 using NotificationService.Channels;
@@ -15,7 +16,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 // ── Database ──────────────────────────────────────────────────────────────────
 builder.Services.AddDbContext<NotificationDbContext>(opt =>
-    opt.UseNpgsql(builder.Configuration.GetConnectionString("NotificationDb")));
+    opt.UseNpgsql(builder.Configuration.GetConnectionString("NotificationDb"))
+       .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning)));
 
 // ── HttpClient for Meta WhatsApp ──────────────────────────────────────────────
 builder.Services.AddHttpClient("MetaWhatsApp");
