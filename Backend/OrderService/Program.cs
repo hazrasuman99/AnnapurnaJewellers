@@ -2862,25 +2862,41 @@ app.MapPost("/api/custom-orders", async (
 
     var reqNumber = await GenerateCustomOrderNumber(db);
 
+    // Build a budget range string from min/max for storage
+    var budgetRange = (req.BudgetMin, req.BudgetMax) switch
+    {
+        ({ } min, { } max) => $"{min}-{max}",
+        ({ } min, null)    => $"{min}+",
+        (null, { } max)    => $"up to {max}",
+        _                  => null
+    };
+
+    // Serialise image URL array to JSON for storage
+    var refImagesJson = req.ReferenceImageUrls is { Length: > 0 }
+        ? System.Text.Json.JsonSerializer.Serialize(req.ReferenceImageUrls)
+        : null;
+
+    // Build metal description including purity if provided
+    var metalPref = string.IsNullOrEmpty(req.PurityPreference)
+        ? req.MetalPreference
+        : $"{req.MetalPreference} {req.PurityPreference}".Trim();
+
     var order = new CustomOrderRequest
     {
-        RequestNumber   = reqNumber,
-        UserId          = userId,
-        CustomerName    = req.CustomerName,
-        CustomerEmail   = req.CustomerEmail,
-        CustomerPhone   = req.CustomerPhone,
-        JewelleryType   = req.JewelleryType,
-        MetalPreference = req.MetalPreference,
-        StonePreference = req.StonePreference,
-        ApproxWeightGrams   = req.ApproxWeightGrams,
-        DesignDescription   = req.DesignDescription,
-        ReferenceImagesJson = req.ReferenceImagesJson,
-        BudgetRange         = req.BudgetRange,
-        OccasionNote        = req.OccasionNote,
-        RequiredByDate      = req.RequiredByDate,
-        Status    = CustomOrderStatus.Submitted,
-        CreatedAt = DateTime.UtcNow,
-        UpdatedAt = DateTime.UtcNow,
+        RequestNumber       = reqNumber,
+        UserId              = userId,
+        CustomerName        = userName,
+        CustomerEmail       = ctx.User.FindFirstValue(ClaimTypes.Email) ?? "",
+        CustomerPhone       = ctx.User.FindFirstValue("phone") ?? "",
+        JewelleryType       = req.ProductType,
+        MetalPreference     = metalPref ?? "",
+        StonePreference     = req.GemstonePreferences,
+        DesignDescription   = req.Description,
+        ReferenceImagesJson = refImagesJson,
+        BudgetRange         = budgetRange,
+        Status              = CustomOrderStatus.Submitted,
+        CreatedAt           = DateTime.UtcNow,
+        UpdatedAt           = DateTime.UtcNow,
     };
 
     order.StatusHistory.Add(new CustomOrderStatusHistory
@@ -3083,11 +3099,21 @@ app.MapPost("/api/custom-orders/{id:guid}/messages", async (
 app.MapGet("/api/admin/custom-orders", async (
     OrderDbContext    db,
     CustomOrderStatus? status,
+    string?           search,
     int               page     = 1,
     int               pageSize = 30) =>
 {
     var q = db.CustomOrderRequests.AsQueryable();
     if (status.HasValue) q = q.Where(c => c.Status == status.Value);
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        var s = search.Trim().ToLower();
+        q = q.Where(c =>
+            c.RequestNumber.ToLower().Contains(s) ||
+            c.CustomerName.ToLower().Contains(s)  ||
+            c.CustomerPhone.Contains(s)            ||
+            (c.JewelleryType != null && c.JewelleryType.ToLower().Contains(s)));
+    }
 
     var total = await q.CountAsync();
     var items = await q
@@ -3367,19 +3393,18 @@ app.MapGet("/api/admin/custom-orders/stats", async (OrderDbContext db) =>
 .RequireAuthorization();
 
 // ── Request records ───────────────────────────────────────────────────────
+// Field names match the frontend's CreateCustomOrderPayload interface
 record CreateCustomOrderRequest(
-    string    CustomerName,
-    string    CustomerEmail,
-    string    CustomerPhone,
-    string    JewelleryType,
-    string    MetalPreference,
-    string?   StonePreference,
-    decimal?  ApproxWeightGrams,
-    string?   DesignDescription,
-    string?   ReferenceImagesJson,
-    string?   BudgetRange,
-    string?   OccasionNote,
-    DateTime? RequiredByDate
+    string    ProductType,         // maps to JewelleryType
+    string?   Description,         // maps to DesignDescription
+    string?   MetalPreference,
+    string?   PurityPreference,    // informational; stored in MetalPreference suffix
+    string?   GemstonePreferences, // maps to StonePreference
+    decimal?  BudgetMin,
+    decimal?  BudgetMax,
+    string[]? ReferenceImageUrls,  // serialised to ReferenceImagesJson
+    string?   CallbackDate,
+    string?   CallbackTimeSlot
 );
 
 record CustomerQuoteResponse(bool Accept, string? RejectionReason);
