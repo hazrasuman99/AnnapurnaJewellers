@@ -1030,89 +1030,6 @@ app.MapPost("/api/admin/orders/{orderId:guid}/status", async (
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
-
-app.MapGet("/api/orders/{orderId:guid}/tracking", async (
-    Guid orderId,
-    ClaimsPrincipal user,
-    OrderDbContext db
-) =>
-{
-    if (!user.Identity!.IsAuthenticated)
-        return Results.Unauthorized();
-
-    var userId = Guid.Parse(
-        user.FindFirstValue(ClaimTypes.NameIdentifier)!
-    );
-
-    var order = await db.Orders
-        .AsNoTracking()
-        .Where(o => o.Id == orderId && o.UserId == userId)
-        .Select(o => new
-        {
-            o.Id,
-            o.OrderNumber,
-            o.Status,
-            o.CreatedAt,
-            o.PromisedDeliveryFrom,
-            o.PromisedDeliveryTo,
-            o.PromiseBasis
-        })
-        .FirstOrDefaultAsync();
-
-    if (order == null)
-        return Results.NotFound();
-
-    var response = new OrderTrackingDto
-    {
-        OrderId = order.Id,
-        OrderNumber = order.OrderNumber,
-        CurrentStatus = order.Status,
-        CreatedAt = order.CreatedAt,
-
-        DeliveryPromise = new DeliveryPromiseDto
-        {
-            From = order.PromisedDeliveryFrom,
-            To = order.PromisedDeliveryTo,
-            Basis = order.PromiseBasis.ToString()
-        },
-
-        Timeline = OrderTimelineBuilder.Build(order.Status)
-    };
-
-    return Results.Ok(response);
-})
-.RequireAuthorization();
-
-app.MapPost("/api/admin/orders/{orderId:guid}/notes", async (
-    Guid orderId,
-    AddOrderNoteDto dto,
-    ClaimsPrincipal user,
-    OrderDbContext db
-) =>
-{
-    if (!user.IsInRole("Admin"))
-        return Results.Forbid();
-
-    var orderExists = await db.Orders.AnyAsync(o => o.Id == orderId);
-    if (!orderExists)
-        return Results.NotFound("Order not found");
-
-    var note = new OrderAdminNote
-    {
-        Id = Guid.NewGuid(),
-        OrderId = orderId,
-        Note = dto.Note,
-        CreatedBy = user.Identity?.Name ?? "admin",
-        CreatedAt = DateTime.UtcNow
-    };
-
-    db.OrderAdminNotes.Add(note);
-    await db.SaveChangesAsync();
-
-    return Results.Ok();
-})
-.RequireAuthorization(policy => policy.RequireRole("Admin"));
-
 app.MapGet("/api/admin/orders/{orderId:guid}/notes", async (
     Guid orderId,
     ClaimsPrincipal user,
@@ -4413,7 +4330,6 @@ record ValidateOrderItemDto(
     decimal ClientUnitPrice
 );
 
-record AddOrderNoteDto(string Note);
 
 record PaymentLinkResponse(string PaymentUrl);
 

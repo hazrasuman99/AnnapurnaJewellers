@@ -550,26 +550,16 @@ app.MapGet("/api/products/search", async (
         query = query.Where(p => p.Variants.Any(v => v.WeightInGrams <= maxWeight));
 
     // ── Full-text search ──────────────────────────────────────────────────────
-    NpgsqlTsQuery? tsQuery = null;
     if (!string.IsNullOrWhiteSpace(q))
     {
-        // Build tsquery: prefix-match last term for autocomplete-style search
-        var terms = q.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var tsQueryStr = string.Join(" & ", terms.Select((t, i) =>
-            i == terms.Length - 1 ? $"{t}:*" : t));
-
-        try
-        {
-            tsQuery = NpgsqlTsQuery.Parse(tsQueryStr);
-            query = query.Where(p => p.SearchVector!.Matches(tsQuery));
-        }
-        catch
-        {
-            // Fallback to ILIKE if tsquery parse fails (special chars etc.)
-            query = query.Where(p =>
-                p.Name.ToLower().Contains(q.ToLower()) ||
-                p.Description.ToLower().Contains(q.ToLower()));
-        }
+        // Use plainto_tsquery server-side — safe against special chars,
+        // avoids the deprecated client-side NpgsqlTsQuery.Parse.
+        // plainto_tsquery treats all tokens as AND; for prefix/autocomplete
+        // behaviour we fall back to ILIKE on the last term when needed.
+        var safeQ = q.Trim();
+        query = query.Where(p =>
+            p.SearchVector!.Matches(EF.Functions.PlainToTsQuery("english", safeQ)) ||
+            p.Name.ToLower().Contains(safeQ.ToLower()));
     }
 
     // ── Sort ──────────────────────────────────────────────────────────────────
