@@ -3434,7 +3434,7 @@ app.MapPost("/api/admin/orders/{id:guid}/shipment", async (
         WidthCm:        body.WidthCm,
         HeightCm:       body.HeightCm,
         DeclaredValue:  body.DeclaredValue ?? order.TotalAmount,
-        PaymentMethod:  order.PaymentMethod ?? "prepaid"
+        PaymentMethod:  "prepaid"
     );
 
     CreateShipmentResult result;
