@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using OrderService.Data.Configurations;
 using OrderService.Data.Enums;
 using OrderService.Models;
@@ -10,6 +11,12 @@ namespace OrderService.Data
         public OrderDbContext(DbContextOptions<OrderDbContext> options)
             : base(options)
         {
+        }
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            optionsBuilder.ConfigureWarnings(w =>
+                w.Ignore(RelationalEventId.PendingModelChangesWarning));
         }
 
         public DbSet<Order> Orders => Set<Order>();

@@ -926,7 +926,6 @@ namespace OrderService.Migrations
                         .IsRequired();
 
                     b.Navigation("Order");
-                    b.Navigation("TrackingEvents");
                 });
 
             // MOD-23: ShipmentTrackingEvent navigation
