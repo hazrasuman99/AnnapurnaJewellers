@@ -110,17 +110,15 @@ public static class EmailTemplateBuilder
         """;
 
     private static string OrderBadge(string orderNo) =>
-        $"""<p style="margin:0 0 20px;padding:12px 20px;background:{GoldLight};
-              border-left:4px solid {Gold};border-radius:4px;font-size:14px;">
-           <strong>Order:</strong> {orderNo}
-         </p>""";
+        $"<p style=\"margin:0 0 20px;padding:12px 20px;background:{GoldLight};" +
+        $"border-left:4px solid {Gold};border-radius:4px;font-size:14px;\">" +
+        $"<strong>Order:</strong> {orderNo}</p>";
 
     private static string Btn(string label, string url) =>
-        $"""<p style="margin:28px 0 0;text-align:center;">
-           <a href="{url}" style="display:inline-block;padding:14px 36px;
-              background:{Gold};color:#FFFFFF;text-decoration:none;
-              border-radius:4px;font-size:15px;letter-spacing:.5px;">{label}</a>
-         </p>""";
+        $"<p style=\"margin:28px 0 0;text-align:center;\">" +
+        $"<a href=\"{url}\" style=\"display:inline-block;padding:14px 36px;" +
+        $"background:{Gold};color:#FFFFFF;text-decoration:none;" +
+        $"border-radius:4px;font-size:15px;letter-spacing:.5px;\">{label}</a></p>";
 
     // ── Templates ─────────────────────────────────────────────────────────────
 

@@ -3392,48 +3392,6 @@ app.MapGet("/api/admin/custom-orders/stats", async (OrderDbContext db) =>
 })
 .RequireAuthorization();
 
-// ── Request records ───────────────────────────────────────────────────────
-// Field names match the frontend's CreateCustomOrderPayload interface
-record CreateCustomOrderRequest(
-    string    ProductType,         // maps to JewelleryType
-    string?   Description,         // maps to DesignDescription
-    string?   MetalPreference,
-    string?   PurityPreference,    // informational; stored in MetalPreference suffix
-    string?   GemstonePreferences, // maps to StonePreference
-    decimal?  BudgetMin,
-    decimal?  BudgetMax,
-    string[]? ReferenceImageUrls,  // serialised to ReferenceImagesJson
-    string?   CallbackDate,
-    string?   CallbackTimeSlot
-);
-
-record CustomerQuoteResponse(bool Accept, string? RejectionReason);
-
-record ApprovePieceRequest(string? Note);
-
-record SendCustomOrderMessageRequest(string Body, string? AttachmentsJson, bool? AskingQuestion);
-
-record AdminUpdateCustomOrderStatusRequest(
-    CustomOrderStatus NewStatus,
-    string?           Note,
-    string?           ProductionNotes,
-    string?           WipPhotosJson,
-    DateTime?         EstimatedCompletionDate,
-    string?           AssignedTo
-);
-
-record AdminSendQuoteRequest(
-    decimal   QuotedAmount,
-    decimal   AdvanceAmount,
-    string?   QuoteNotes,
-    DateTime? QuoteValidUntil,
-    DateTime? EstimatedCompletionDate
-);
-
-record AdminFulfilCustomOrderRequest(Guid? LinkedOrderId);
-
-record CancelCustomOrderRequest(string Reason);
-
 // ════════════════════════════════════════════════════════════════════════════
 // MOD-23: Delivery Partner Integration
 // ════════════════════════════════════════════════════════════════════════════
@@ -3770,33 +3728,6 @@ static ShipmentStatus MapShiprocketWebhookStatus(string? s) => s switch
 };
 
 // ── MOD-23 request records ────────────────────────────────────────────────────
-record CreateShipmentAdminRequest(
-    string   CustomerName,
-    string   CustomerPhone,
-    string   CustomerEmail,
-    string   AddressLine1,
-    string?  AddressLine2,
-    string   City,
-    string   State,
-    string   PostalCode,
-    string?  Country,
-    decimal  WeightKg,
-    decimal  LengthCm,
-    decimal  WidthCm,
-    decimal  HeightCm,
-    decimal? DeclaredValue
-);
-
-record ManualShipmentStatusRequest(ShipmentStatus Status, string? Note);
-
-record ShiprocketWebhookPayload(
-    string? AwbCode,
-    string? CurrentStatus,
-    string? StatusDate,
-    string? City,
-    string? EtaDate
-);
-
 // ════════════════════════════════════════════════════════════════════════════
 // MOD-24: Gold Savings Scheme
 // ════════════════════════════════════════════════════════════════════════════
@@ -4124,36 +4055,6 @@ static async Task<string> GenerateGoldSchemeNumber(OrderDbContext db)
 }
 
 // ── MOD-24 request records ────────────────────────────────────────────────────
-record CreateGoldSchemeRequest(
-    Guid    UserId,
-    string  CustomerName,
-    string  CustomerEmail,
-    string  CustomerPhone,
-    decimal MonthlyAmount,
-    int?    DurationMonths,
-    int?    BonusMonths,
-    int?    DueDayOfMonth,
-    DateTime? StartDate
-);
-
-record PayInstalmentRequest(
-    string? PaymentReference,
-    string? PaymentMode,
-    string? Notes
-);
-
-record PatchInstalmentRequest(InstalmentStatus Status, string? Notes);
-
-record RedeemGoldSchemeRequest(
-    Guid?   OrderId,
-    decimal? AmountRedeemed,
-    string? Notes
-);
-
-record CancelGoldSchemeRequest(string Reason);
-record BulkStatusUpdateRequest(List<Guid> OrderIds, string NewStatus);
-record UpdateCustomOrderNotesRequest(string? AdminNotes);
-
 /* ════════════════════════════════════════════════════════════════════════════
    MISSING ENDPOINTS — added to match frontend API calls
    ════════════════════════════════════════════════════════════════════════════ */
@@ -4328,6 +4229,103 @@ app.MapGet("/api/admin/analytics/funnel", async (OrderDbContext db) =>
 .RequireAuthorization();
 
 app.Run();
+
+// ── Moved records (must follow app.Run() in minimal API files) ───────────────
+
+// Field names match the frontend's CreateCustomOrderPayload interface
+record CreateCustomOrderRequest(
+    string    ProductType,         // maps to JewelleryType
+    string?   Description,         // maps to DesignDescription
+    string?   MetalPreference,
+    string?   PurityPreference,    // informational; stored in MetalPreference suffix
+    string?   GemstonePreferences, // maps to StonePreference
+    decimal?  BudgetMin,
+    decimal?  BudgetMax,
+    string[]? ReferenceImageUrls,  // serialised to ReferenceImagesJson
+    string?   CallbackDate,
+    string?   CallbackTimeSlot
+);
+
+record CustomerQuoteResponse(bool Accept, string? RejectionReason);
+record ApprovePieceRequest(string? Note);
+record SendCustomOrderMessageRequest(string Body, string? AttachmentsJson, bool? AskingQuestion);
+
+record AdminUpdateCustomOrderStatusRequest(
+    CustomOrderStatus NewStatus,
+    string?           Note,
+    string?           ProductionNotes,
+    string?           WipPhotosJson,
+    DateTime?         EstimatedCompletionDate,
+    string?           AssignedTo
+);
+
+record AdminSendQuoteRequest(
+    decimal   QuotedAmount,
+    decimal   AdvanceAmount,
+    string?   QuoteNotes,
+    DateTime? QuoteValidUntil,
+    DateTime? EstimatedCompletionDate
+);
+
+record AdminFulfilCustomOrderRequest(Guid? LinkedOrderId);
+record CancelCustomOrderRequest(string Reason);
+
+record CreateShipmentAdminRequest(
+    string   CustomerName,
+    string   CustomerPhone,
+    string   CustomerEmail,
+    string   AddressLine1,
+    string?  AddressLine2,
+    string   City,
+    string   State,
+    string   PostalCode,
+    string?  Country,
+    decimal  WeightKg,
+    decimal  LengthCm,
+    decimal  WidthCm,
+    decimal  HeightCm,
+    decimal? DeclaredValue
+);
+
+record ManualShipmentStatusRequest(ShipmentStatus Status, string? Note);
+
+record ShiprocketWebhookPayload(
+    string? AwbCode,
+    string? CurrentStatus,
+    string? StatusDate,
+    string? City,
+    string? EtaDate
+);
+
+record CreateGoldSchemeRequest(
+    Guid    UserId,
+    string  CustomerName,
+    string  CustomerEmail,
+    string  CustomerPhone,
+    decimal MonthlyAmount,
+    int?    DurationMonths,
+    int?    BonusMonths,
+    int?    DueDayOfMonth,
+    DateTime? StartDate
+);
+
+record PayInstalmentRequest(
+    string? PaymentReference,
+    string? PaymentMode,
+    string? Notes
+);
+
+record PatchInstalmentRequest(InstalmentStatus Status, string? Notes);
+
+record RedeemGoldSchemeRequest(
+    Guid?    OrderId,
+    decimal? AmountRedeemed,
+    string?  Notes
+);
+
+record CancelGoldSchemeRequest(string Reason);
+record BulkStatusUpdateRequest(List<Guid> OrderIds, string NewStatus);
+record UpdateCustomOrderNotesRequest(string? AdminNotes);
 
 // ── Coupon evaluation helper (shared by validate + checkout) ─────────────────
 static async Task<(bool ok, decimal discount, string? error)> EvaluateCoupon(

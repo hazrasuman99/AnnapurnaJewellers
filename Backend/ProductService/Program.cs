@@ -2707,14 +2707,6 @@ app.MapGet("/api/admin/reviews/stats", async (ProductDbContext db) =>
 })
 .RequireAuthorization();
 
-// ── MOD-25 request records ─────────────────────────────────────────────────
-record ReviewReplyRequest(string Body, string? ReplierName);
-record ReportReviewRequest(ReviewReportReason Reason, string? Details);
-record AskQuestionRequest(string Body, string AskerName);
-record AnswerQuestionRequest(string Body, string AnswererName);
-record PatchQuestionRequest(QuestionStatus Status);
-record UpdateMakingChargeRequest(string DefaultMakingChargeType, decimal DefaultMakingChargeValue);
-
 /* ════════════════════════════════════════════════════════════════════════════
    MISSING ADMIN PRODUCT ENDPOINTS
    ════════════════════════════════════════════════════════════════════════════ */
@@ -2778,6 +2770,13 @@ app.MapPatch("/api/admin/products/{productId:guid}/variants/{variantId:guid}/mak
 app.Run();
 
 // -------------------- LOCAL RECORDS --------------------
+
+record ReviewReplyRequest(string Body, string? ReplierName);
+record ReportReviewRequest(ReviewReportReason Reason, string? Details);
+record AskQuestionRequest(string Body, string AskerName);
+record AnswerQuestionRequest(string Body, string AnswererName);
+record PatchQuestionRequest(QuestionStatus Status);
+record UpdateMakingChargeRequest(string DefaultMakingChargeType, decimal DefaultMakingChargeValue);
 
 record CreateMetalRequest(string Name);
 record CreateCategoryRequest(string Name);
