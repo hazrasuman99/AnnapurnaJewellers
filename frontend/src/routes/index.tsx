@@ -23,13 +23,24 @@ import ReturnRequest from "../account/pages/ReturnRequest";
 
 // ===== Admin =====
 import AdminRoute from "./AdminRoute";
+import AdminLayout from "../admin/layout/AdminLayout";
 import CreateProduct from "../pages/admin/CreateProduct";
 import AdminDashboard from "../pages/admin/AdminDashboard";
 import MarketRate from "../pages/admin/MarketRate";
 import AdminSettings from "../pages/admin/AdminSettings";
-import AdminOrders from "../pages/admin/AdminOrders";
 import AdminPayments from "../pages/admin/AdminPayments";
-import AdminOrderDetails from "../pages/admin/AdminOrderDetails";
+// New admin pages
+import AdminProducts from "../admin/pages/AdminProducts";
+import AdminProductEdit from "../admin/pages/AdminProductEdit";
+import AdminOrderList from "../admin/pages/AdminOrderList";
+import AdminOrderView from "../admin/pages/AdminOrderView";
+import AdminPricing from "../admin/pages/AdminPricing";
+import AdminReviews from "../admin/pages/AdminReviews";
+import AdminGoldSchemes from "../admin/pages/AdminGoldSchemes";
+import AdminGoldSchemeDetail from "../admin/pages/AdminGoldSchemeDetail";
+import AdminCoupons from "../admin/pages/AdminCoupons";
+import AdminAnalytics from "../admin/pages/AdminAnalytics";
+import AdminNotifications from "../admin/pages/AdminNotifications";
 
 // ===== Products =====
 import Products from "../pages/Products";
@@ -94,13 +105,35 @@ export default function AppRoutes() {
 
       {/* ================= Admin ================= */}
       <Route path="/admin" element={<AdminRoute />}>
-        <Route index element={<AdminDashboard />} />
-        <Route path="orders" element={<AdminOrders />} />
-        <Route path="orders/:orderId" element={<AdminOrderDetails />} />
-        <Route path="payments" element={<AdminPayments />} />
-        <Route path="settings" element={<AdminSettings />} />
-        <Route path="create-product" element={<CreateProduct />} />
-        <Route path="market-rate" element={<MarketRate />} />
+        <Route element={<AdminLayout />}>
+          {/* Overview */}
+          <Route index element={<AdminDashboard />} />
+          <Route path="analytics" element={<AdminAnalytics />} />
+
+          {/* Catalogue */}
+          <Route path="products" element={<AdminProducts />} />
+          <Route path="products/:productId" element={<AdminProductEdit />} />
+          <Route path="create-product" element={<CreateProduct />} />
+          <Route path="market-rate" element={<MarketRate />} />
+          <Route path="pricing" element={<AdminPricing />} />
+
+          {/* Commerce */}
+          <Route path="orders" element={<AdminOrderList />} />
+          <Route path="orders/:orderId" element={<AdminOrderView />} />
+          <Route path="payments" element={<AdminPayments />} />
+          <Route path="coupons" element={<AdminCoupons />} />
+
+          {/* Customers */}
+          <Route path="gold-schemes" element={<AdminGoldSchemes />} />
+          <Route path="gold-schemes/:schemeId" element={<AdminGoldSchemeDetail />} />
+          <Route path="reviews" element={<AdminReviews />} />
+
+          {/* Communications */}
+          <Route path="notifications" element={<AdminNotifications />} />
+
+          {/* System */}
+          <Route path="settings" element={<AdminSettings />} />
+        </Route>
       </Route>
     </Routes>
   );
