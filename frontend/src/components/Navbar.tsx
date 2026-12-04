@@ -1,5 +1,5 @@
-import { Link } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useCart } from "../cart/contexts/CartContext";
 import ContactModal from "../components/ContactModal";
@@ -36,10 +36,29 @@ function getGreeting(name?: string) {
 export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
   const { isAuthenticated, user, logout } = useAuth();
   const { totalItems } = useCart();
+  const navigate = useNavigate();
 
   const [showContact, setShowContact] = useState(false);
   const [showStore, setShowStore] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    if (q) {
+      navigate(`/products?search=${encodeURIComponent(q)}`);
+      setShowSearch(false);
+      setSearchQuery("");
+    }
+  };
+
+  const openSearch = () => {
+    setShowSearch(true);
+    setTimeout(() => searchInputRef.current?.focus(), 50);
+  };
 
   const displayName =
     user?.name || (user?.role === "Admin" ? "Admin" : "there");
@@ -69,6 +88,43 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
           text-[color:var(--text-primary)]
         "
       >
+        {/* ── Search Bar (expands below nav) ── */}
+        {showSearch && (
+          <div className="border-b border-gray-100 bg-[color:var(--bg-primary)] px-4 py-2">
+            <form
+              onSubmit={handleSearchSubmit}
+              className="max-w-2xl mx-auto flex items-center gap-2"
+            >
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search rings, necklaces, bangles…"
+                className="
+                  flex-1 border border-gray-200 rounded-full
+                  px-5 py-2 text-sm text-gray-800 placeholder-gray-400
+                  focus:outline-none focus:ring-2 focus:ring-[color:var(--accent)] focus:border-transparent
+                "
+              />
+              <button
+                type="submit"
+                className="bg-[color:var(--accent)] text-white rounded-full px-5 py-2 text-sm font-medium hover:brightness-110 transition"
+              >
+                Search
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowSearch(false); setSearchQuery(""); }}
+                className="text-gray-400 hover:text-gray-600 text-xl px-1"
+                aria-label="Close search"
+              >
+                ✕
+              </button>
+            </form>
+          </div>
+        )}
+
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
           {/* Brand */}
           <Link to="/" className="text-xl font-bold text-[color:var(--accent)]">
@@ -79,6 +135,16 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
           <div className="flex items-center gap-6 text-sm">
             {/* Links */}
             <div className="hidden md:flex items-center gap-6">
+              {/* Search icon */}
+              <button
+                onClick={openSearch}
+                className={`${linkClass} text-base`}
+                aria-label="Open search"
+                title="Search"
+              >
+                🔍
+              </button>
+
               <Link to="/products" className={linkClass}>
                 Products
               </Link>

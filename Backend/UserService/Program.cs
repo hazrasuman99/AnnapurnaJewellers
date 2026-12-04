@@ -42,6 +42,7 @@ builder.Services.AddScoped<ISMSService, SMSService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<OtpCacheService>();
 builder.Services.AddScoped<EmailVerificationCacheService>();
+builder.Services.AddScoped<PasswordResetCacheService>();
 
 
 /* ---------- AUTH ---------- */
@@ -259,6 +260,63 @@ EmailVerificationCacheService emailTokenService
     return Results.Ok("Email verified successfully");
 });
 
+
+// ── Forgot Password ───────────────────────────────────────────────────────────
+app.MapPost("/api/auth/forgot-password", async (
+    ForgotPasswordDto dto,
+    AuthDbContext db,
+    PasswordResetCacheService resetService,
+    IEmailService emailService
+) =>
+{
+    // Always return 200 so we don't reveal whether the email exists.
+    var user = await db.Users.FirstOrDefaultAsync(u => u.Email == dto.Email);
+    if (user == null) return Results.Ok("If that email is registered you will receive a link shortly");
+
+    var token = await resetService.GenerateAsync(user.Id);
+    var link = $"http://localhost:5173/reset-password?uid={user.Id}&token={Uri.EscapeDataString(token)}";
+
+    await emailService.SendAsync(
+        user.Email,
+        "Reset your password — Annapurna Jewellers",
+        $"""
+        <p>Hi {user.FullName},</p>
+        <p>We received a request to reset your password. Click the link below — it expires in 15 minutes:</p>
+        <p><a href="{link}">Reset Password</a></p>
+        <p>If you did not request this, you can safely ignore this email.</p>
+        """
+    );
+
+    return Results.Ok("If that email is registered you will receive a link shortly");
+})
+.DisableAntiforgery();
+
+
+// ── Reset Password ────────────────────────────────────────────────────────────
+app.MapPost("/api/auth/reset-password", async (
+    ResetPasswordDto dto,
+    AuthDbContext db,
+    PasswordResetCacheService resetService
+) =>
+{
+    if (!Guid.TryParse(dto.Uid, out var uid))
+        return Results.BadRequest("Invalid request");
+
+    var valid = await resetService.VerifyAsync(uid, dto.Token);
+    if (!valid)
+        return Results.BadRequest("Reset link is invalid or has expired");
+
+    var user = await db.Users.FirstOrDefaultAsync(u => u.Id == uid);
+    if (user == null)
+        return Results.BadRequest("Invalid request");
+
+    user.Password = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword);
+    await db.SaveChangesAsync();
+    await resetService.InvalidateAsync(uid);
+
+    return Results.Ok("Password reset successfully");
+})
+.DisableAntiforgery();
 
 
 app.MapGet("/api/site/experience", async (AuthDbContext db) =>
@@ -881,6 +939,9 @@ bool IsValidEmail(string email)
 }
 
 record LoginRequest(string Email, string Password);
+
+record ForgotPasswordDto(string Email);
+record ResetPasswordDto(string Uid, string Token, string NewPassword);
 
 record UpdateExperienceRequest(string Mode);
 

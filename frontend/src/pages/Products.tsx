@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { getProducts, type ProductListItem } from "../services/productApi";
 
 import CollectionIntro from "../products/components/CollectionIntro";
@@ -25,15 +26,25 @@ const STYLE_MAP: Record<string, string[]> = {
 };
 
 export default function Products() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlSearch = searchParams.get("search") ?? "";
+
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [loading, setLoading] = useState(true);
 
+  const [searchTerm, setSearchTerm] = useState(urlSearch);
   const [selectedOccasion, setSelectedOccasion] = useState<string | null>(null);
   const [selectedStyle, setSelectedStyle] = useState<string | null>(null);
   const [sortOption, setSortOption] = useState("most-loved");
 
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  /* Sync searchTerm when the URL changes (e.g. user searches from navbar) */
+  useEffect(() => {
+    setSearchTerm(urlSearch);
+    setVisibleCount(BATCH_SIZE);
+  }, [urlSearch]);
 
   useEffect(() => {
     getProducts()
@@ -41,8 +52,29 @@ export default function Products() {
       .finally(() => setLoading(false));
   }, []);
 
+  /* Clear ?search= from the URL when the user clears the term */
+  const handleSearchChange = (term: string) => {
+    setSearchTerm(term);
+    if (!term) {
+      setSearchParams((prev) => {
+        prev.delete("search");
+        return prev;
+      });
+    }
+  };
+
   const filteredProducts = useMemo(() => {
     let list = [...allProducts];
+
+    /* Text search — name, category */
+    const q = searchTerm.toLowerCase().trim();
+    if (q) {
+      list = list.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q),
+      );
+    }
 
     if (selectedOccasion) {
       const allowed = OCCASION_MAP[selectedOccasion] || [];
@@ -75,11 +107,11 @@ export default function Products() {
     }
 
     return list;
-  }, [allProducts, selectedOccasion, selectedStyle, sortOption]);
+  }, [allProducts, searchTerm, selectedOccasion, selectedStyle, sortOption]);
 
   useEffect(() => {
     setVisibleCount(BATCH_SIZE);
-  }, [selectedOccasion, selectedStyle, sortOption]);
+  }, [selectedOccasion, selectedStyle, sortOption, searchTerm]);
 
   const visibleProducts = filteredProducts.slice(0, visibleCount);
 
@@ -113,6 +145,24 @@ export default function Products() {
     <>
       <CollectionIntro />
 
+      {/* Search result banner */}
+      {searchTerm && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-3">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-4 text-sm">
+            <span className="text-amber-900">
+              Showing <span className="font-semibold">{filteredProducts.length}</span> result{filteredProducts.length !== 1 ? "s" : ""} for{" "}
+              <span className="font-semibold">"{searchTerm}"</span>
+            </span>
+            <button
+              onClick={() => handleSearchChange("")}
+              className="text-amber-700 hover:text-amber-900 hover:underline"
+            >
+              Clear search ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       <ExploreBar
         selectedOccasion={selectedOccasion}
         selectedStyle={selectedStyle}
@@ -121,6 +171,24 @@ export default function Products() {
         onStyleChange={setSelectedStyle}
         onSortChange={setSortOption}
       />
+
+      {/* No results */}
+      {filteredProducts.length === 0 && !loading && (
+        <div className="max-w-7xl mx-auto px-4 py-20 text-center">
+          <p className="text-gray-500 text-lg mb-2">No products found</p>
+          {searchTerm && (
+            <p className="text-sm text-gray-400">
+              Try a different search term or{" "}
+              <button
+                onClick={() => handleSearchChange("")}
+                className="text-[color:var(--accent)] hover:underline"
+              >
+                browse all jewellery
+              </button>.
+            </p>
+          )}
+        </div>
+      )}
 
       <ProductGallery products={visibleProducts} />
 

@@ -14,6 +14,7 @@ export default function SignUpModal({ show, onClose }: SignUpModalProps) {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
 
   useEffect(() => {
     if (!show) {
@@ -23,6 +24,7 @@ export default function SignUpModal({ show, onClose }: SignUpModalProps) {
       setPassword("");
       setError(null);
       setLoading(false);
+      setSuccess(false);
     }
   }, [show]);
 
@@ -47,8 +49,7 @@ export default function SignUpModal({ show, onClose }: SignUpModalProps) {
         password,
       });
 
-      alert("Verification email sent. Please check your inbox.");
-      onClose();
+      setSuccess(true);
     } catch (err: any) {
       setError(
         err?.response?.data ||
@@ -70,55 +71,81 @@ export default function SignUpModal({ show, onClose }: SignUpModalProps) {
           &times;
         </button>
 
-        <h2 className="text-3xl font-bold mb-6 text-center text-yellow-700">
-          Create Account
-        </h2>
+        {/* ── Success state ── */}
+        {success ? (
+          <div className="text-center py-4">
+            <div className="text-5xl mb-4">📧</div>
+            <h2 className="text-2xl font-bold mb-2 text-yellow-700">Almost there!</h2>
+            <p className="text-gray-600 text-sm leading-relaxed mb-6">
+              We've sent a verification link to{" "}
+              <span className="font-medium text-gray-800">{email}</span>. Click the link in your inbox to activate your account.
+            </p>
+            <p className="text-xs text-gray-400 mb-6">
+              Check your spam folder if you don't see it within a few minutes.
+            </p>
+            <button
+              onClick={onClose}
+              className="w-full bg-yellow-600 text-white py-3 rounded-xl hover:bg-yellow-700 transition-colors font-medium"
+            >
+              Got it
+            </button>
+          </div>
+        ) : (
+          <>
+            <h2 className="text-3xl font-bold mb-6 text-center text-yellow-700">
+              Create Account
+            </h2>
 
-        {error && (
-          <div className="mb-4 text-center text-red-600 text-sm">{error}</div>
+            {error && (
+              <div className="mb-4 bg-red-50 border border-red-200 rounded-xl px-4 py-2 text-center text-red-700 text-sm">
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <input
+                type="text"
+                placeholder="Full Name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="w-full border border-gray-200 rounded-xl px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
+              />
+
+              <input
+                type="email"
+                placeholder="Email Address"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full border border-gray-200 rounded-xl px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
+              />
+
+              <input
+                type="tel"
+                placeholder="Phone Number"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                className="w-full border border-gray-200 rounded-xl px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
+              />
+
+              <input
+                type="password"
+                placeholder="Password (min. 8 characters)"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                minLength={8}
+                className="w-full border border-gray-200 rounded-xl px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
+              />
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-yellow-600 text-white py-3 rounded-xl hover:bg-yellow-700 disabled:opacity-60 transition-colors font-medium"
+              >
+                {loading ? "Creating account…" : "Sign Up"}
+              </button>
+            </form>
+          </>
         )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <input
-            type="text"
-            placeholder="Full Name"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            className="w-full border rounded-md p-2"
-          />
-
-          <input
-            type="email"
-            placeholder="Email Address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full border rounded-md p-2"
-          />
-
-          <input
-            type="tel"
-            placeholder="Phone Number"
-            value={phoneNumber}
-            onChange={(e) => setPhoneNumber(e.target.value)}
-            className="w-full border rounded-md p-2"
-          />
-
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full border rounded-md p-2"
-          />
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-yellow-600 text-white py-2 rounded-md hover:bg-yellow-700 disabled:opacity-60"
-          >
-            {loading ? "Creating account..." : "Sign Up"}
-          </button>
-        </form>
       </div>
     </div>
   );
