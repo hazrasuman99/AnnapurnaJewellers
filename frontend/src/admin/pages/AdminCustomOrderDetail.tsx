@@ -91,7 +91,7 @@ export default function AdminCustomOrderDetail() {
     try {
       const amount = Number(quoteAmount);
       await sendQuote(orderId, amount, quoteNotes || undefined);
-      setOrder((o) => o ? { ...o, quoteAmount: amount, status: "QuoteSent", adminNotes: quoteNotes || o.adminNotes } : o);
+      setOrder((o) => o ? { ...o, quoteAmount: amount, status: "Quoted" as const, adminNotes: quoteNotes || o.adminNotes } : o);
       setShowQuoteForm(false);
       showToast("Quote sent to customer ✓");
     } catch {

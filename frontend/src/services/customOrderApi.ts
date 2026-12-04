@@ -14,12 +14,18 @@ export interface CustomOrder {
   callbackDate: string | null;
   callbackTimeSlot: string | null;
   status:
+    | "Draft"
     | "Submitted"
     | "UnderReview"
-    | "QuoteSent"
-    | "Confirmed"
+    | "PendingCustomerInput"
+    | "Quoted"
+    | "QuoteAccepted"
+    | "QuoteRejected"
+    | "AdvancePaid"
     | "InProduction"
-    | "Delivered"
+    | "ReadyForApproval"
+    | "ApprovedByCustomer"
+    | "Fulfilled"
     | "Cancelled";
   quoteAmount: number | null;
   adminNotes: string | null;

@@ -1,6 +1,20 @@
 import { useEffect, useState } from "react";
+import { jwtDecode } from "jwt-decode";
 import api from "../utils/axios";
-import { useAuth, UserRole } from "../contexts/AuthContext";
+import { useAuth, UserRole, AuthUser } from "../contexts/AuthContext";
+
+function userFromToken(token: string, role: UserRole): AuthUser {
+  try {
+    const decoded = jwtDecode<{ sub?: string; nameid?: string; unique_name?: string; name?: string }>(token);
+    return {
+      id: decoded.sub ?? decoded.nameid ?? "",
+      name: decoded.name ?? decoded.unique_name ?? "User",
+      role,
+    };
+  } catch {
+    return { id: "", name: "User", role };
+  }
+}
 
 interface LoginModalProps {
   show: boolean;
@@ -93,7 +107,7 @@ export default function LoginModal({
         role: UserRole;
       };
 
-      login(token, role);
+      login(token, userFromToken(token, role));
       window.location.href = role === "Admin" ? "/admin" : "/";
       setTimeout(onClose, 200);
     } catch (err: any) {
@@ -146,7 +160,7 @@ export default function LoginModal({
         role: UserRole;
       };
 
-      login(token, role);
+      login(token, userFromToken(token, role));
       window.location.href = "/";
       setTimeout(onClose, 200);
     } catch {

@@ -39,6 +39,7 @@ export default function Wishlist() {
       price: item.finalPrice,
       quantity: 1,
       imageUrl: item.imageUrl,
+      meta: { metal: "", purity: "", weight: 0, purchaseIntent: 0 },
     });
   };
 
