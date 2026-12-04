@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { imageDepth, buttonGlow } from "../styles/motion";
 
 const HeroSection = () => {
@@ -42,31 +43,35 @@ const HeroSection = () => {
 
         {/* CTA Buttons */}
         <div className="flex flex-col sm:flex-row gap-4">
-          <button
+          <Link
+            to="/products"
             className={`
               hero-cta
               relative overflow-hidden
               bg-[color:var(--accent)] text-white
               px-8 py-3 rounded-full
               transition-all duration-300
+              text-center
               ${buttonGlow}
             `}
           >
             Explore Collection
-          </button>
+          </Link>
 
-          <button
+          <Link
+            to="/contact"
             className={`
               hero-cta
               relative overflow-hidden
               bg-[color:var(--accent)] text-white
               px-8 py-3 rounded-full
               transition-all duration-300
+              text-center
               ${buttonGlow}
             `}
           >
             Visit Our Store
-          </button>
+          </Link>
         </div>
       </div>
 
