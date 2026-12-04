@@ -6,11 +6,20 @@ import {
 } from "../../services/customOrderApi";
 
 const STATUS_COLOUR: Record<string, string> = {
+  Draft: "text-gray-500 bg-gray-50 border-gray-200",
   Submitted: "text-blue-700 bg-blue-50 border-blue-200",
   UnderReview: "text-amber-700 bg-amber-50 border-amber-200",
+  PendingCustomerInput: "text-orange-700 bg-orange-50 border-orange-200",
+  Quoted: "text-purple-700 bg-purple-50 border-purple-200",
   QuoteSent: "text-purple-700 bg-purple-50 border-purple-200",
+  QuoteAccepted: "text-green-700 bg-green-50 border-green-200",
   Confirmed: "text-green-700 bg-green-50 border-green-200",
+  QuoteRejected: "text-red-700 bg-red-50 border-red-200",
+  AdvancePaid: "text-teal-700 bg-teal-50 border-teal-200",
   InProduction: "text-cyan-700 bg-cyan-50 border-cyan-200",
+  ReadyForApproval: "text-indigo-700 bg-indigo-50 border-indigo-200",
+  ApprovedByCustomer: "text-green-700 bg-green-50 border-green-200",
+  Fulfilled: "text-gray-600 bg-gray-100 border-gray-200",
   Delivered: "text-gray-600 bg-gray-100 border-gray-200",
   Cancelled: "text-red-700 bg-red-50 border-red-200",
 };
@@ -70,9 +79,10 @@ export default function CustomOrders() {
       ) : (
         <div className="space-y-4">
           {orders.map((order) => (
-            <div
+            <Link
               key={order.id}
-              className="rounded-xl border border-gray-200 bg-white p-5 hover:shadow-sm transition-shadow"
+              to={`/account/custom-orders/${order.id}`}
+              className="block rounded-xl border border-gray-200 bg-white p-5 hover:shadow-sm transition-shadow"
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -117,7 +127,7 @@ export default function CustomOrders() {
                   {order.adminNotes}
                 </div>
               )}
-            </div>
+            </Link>
           ))}
         </div>
       )}

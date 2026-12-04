@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
+import api from "../../utils/axios";
 import CreateProductModal from "../../components/admin/CreateProductModal";
 import MarketRateModal from "../../components/admin/MarketRateModal";
 
 type ExperienceMode = "default" | "festive" | "winter" | "occasion";
-const API_BASE = "http://localhost:5002";
 
 export default function AdminSettings() {
   const [liveMode, setLiveMode] = useState<ExperienceMode>("default");
@@ -18,15 +18,11 @@ export default function AdminSettings() {
      Load LIVE experience
      -------------------------------- */
   useEffect(() => {
-    fetch(`${API_BASE}/api/site/experience`)
+    api.get("/site/experience")
       .then((res) => {
-        if (!res.ok) throw new Error();
-        return res.json();
-      })
-      .then((data) => {
-        if (data?.mode) {
-          setLiveMode(data.mode);
-          setDraftMode(data.mode);
+        if (res.data?.mode) {
+          setLiveMode(res.data.mode);
+          setDraftMode(res.data.mode);
         }
       })
       .catch(() => {
@@ -51,17 +47,7 @@ export default function AdminSettings() {
     setMessage(null);
 
     try {
-      const res = await fetch(`${API_BASE}/api/admin/site/experience`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${localStorage.getItem("token")}`,
-        },
-        body: JSON.stringify({ mode: draftMode }),
-      });
-
-      if (!res.ok) throw new Error();
-
+      await api.put("/admin/site/experience", { mode: draftMode });
       setLiveMode(draftMode);
       setMessage("✅ Experience updated successfully");
     } catch {

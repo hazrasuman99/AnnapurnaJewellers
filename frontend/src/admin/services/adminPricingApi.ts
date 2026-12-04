@@ -16,8 +16,9 @@ export interface CategoryMakingCharge {
   defaultMakingChargeValue: number;
 }
 
+// Backend has /admin/rates (GET), not /admin/rates/history
 export const getGoldRateHistory = (days?: number): Promise<RateHistoryEntry[]> =>
-  api.get("/admin/rates/history", { params: { days: days ?? 30 } }).then((r) => r.data);
+  api.get("/admin/rates", { params: { days: days ?? 30 } }).then((r) => r.data);
 
 export const getCategoryMakingCharges = (): Promise<CategoryMakingCharge[]> =>
   api.get("/admin/categories/making-charges").then((r) => r.data);

@@ -10,21 +10,31 @@ import {
 } from "../services/adminCustomOrderApi";
 
 const STATUS_COLOUR: Record<CustomOrderStatus, string> = {
+  Draft: "bg-gray-100 text-gray-500",
   Submitted: "bg-blue-100 text-blue-700",
   UnderReview: "bg-amber-100 text-amber-700",
-  QuoteSent: "bg-purple-100 text-purple-700",
-  Confirmed: "bg-green-100 text-green-700",
+  PendingCustomerInput: "bg-orange-100 text-orange-700",
+  Quoted: "bg-purple-100 text-purple-700",
+  QuoteAccepted: "bg-green-100 text-green-700",
+  QuoteRejected: "bg-red-100 text-red-700",
+  AdvancePaid: "bg-teal-100 text-teal-700",
   InProduction: "bg-cyan-100 text-cyan-700",
-  Delivered: "bg-gray-100 text-gray-600",
+  ReadyForApproval: "bg-indigo-100 text-indigo-700",
+  ApprovedByCustomer: "bg-green-100 text-green-700",
+  Fulfilled: "bg-gray-100 text-gray-600",
   Cancelled: "bg-red-100 text-red-700",
 };
 
 const NEXT_STATUSES: Partial<Record<CustomOrderStatus, CustomOrderStatus[]>> = {
   Submitted: ["UnderReview", "Cancelled"],
-  UnderReview: ["QuoteSent", "Cancelled"],
-  QuoteSent: ["Confirmed", "Cancelled"],
-  Confirmed: ["InProduction", "Cancelled"],
-  InProduction: ["Delivered"],
+  UnderReview: ["PendingCustomerInput", "Quoted", "Cancelled"],
+  PendingCustomerInput: ["UnderReview", "Quoted", "Cancelled"],
+  Quoted: ["Cancelled"],
+  QuoteAccepted: ["AdvancePaid", "InProduction"],
+  AdvancePaid: ["InProduction"],
+  InProduction: ["ReadyForApproval"],
+  ReadyForApproval: ["ApprovedByCustomer"],
+  ApprovedByCustomer: ["Fulfilled"],
 };
 
 export default function AdminCustomOrderDetail() {

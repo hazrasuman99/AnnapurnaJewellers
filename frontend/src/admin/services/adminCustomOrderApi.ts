@@ -1,12 +1,18 @@
 import api from "../../utils/axios";
 
 export type CustomOrderStatus =
+  | "Draft"
   | "Submitted"
   | "UnderReview"
-  | "QuoteSent"
-  | "Confirmed"
+  | "PendingCustomerInput"
+  | "Quoted"
+  | "QuoteAccepted"
+  | "QuoteRejected"
+  | "AdvancePaid"
   | "InProduction"
-  | "Delivered"
+  | "ReadyForApproval"
+  | "ApprovedByCustomer"
+  | "Fulfilled"
   | "Cancelled";
 
 export interface AdminCustomOrder {

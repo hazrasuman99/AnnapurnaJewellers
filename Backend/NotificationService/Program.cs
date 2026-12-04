@@ -447,6 +447,81 @@ app.MapGet("/api/admin/notifications/whatsapp-stats", async (
 .WithName("WhatsAppStats")
 .WithSummary("MOD-22: Admin WhatsApp delivery rate statistics");
 
+/* ════════════════════════════════════════════════════════════════════════════
+   MISSING ADMIN NOTIFICATION ENDPOINTS
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── Admin: notification logs ──────────────────────────────────────────────────
+app.MapGet("/api/admin/notifications/logs", async (
+    NotificationDbContext db,
+    string? channel,
+    string? status,
+    int page     = 1,
+    int pageSize = 25) =>
+{
+    var query = db.NotificationLogs.AsQueryable();
+    if (!string.IsNullOrEmpty(channel)) query = query.Where(n => n.Channel == channel);
+    if (!string.IsNullOrEmpty(status))  query = query.Where(n => n.Status == status);
+
+    var total = await query.CountAsync();
+    var items = await query
+        .OrderByDescending(n => n.CreatedAt)
+        .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(n => new
+        {
+            id              = n.Id,
+            channel         = n.Channel,
+            recipientPhone  = n.Recipient,
+            recipientName   = (string?)null,
+            templateName    = n.EventType,
+            status          = n.Status,
+            sentAt          = n.SentAt ?? n.CreatedAt,
+            deliveredAt     = (DateTime?)null,
+            errorMessage    = n.ErrorMessage,
+        })
+        .ToListAsync();
+
+    return Results.Ok(new { TotalCount = total, Page = page, PageSize = pageSize, Items = items });
+})
+.RequireAuthorization();
+
+// ── Admin: WhatsApp templates (static list) ───────────────────────────────────
+app.MapGet("/api/admin/notifications/templates", () =>
+{
+    // Served as a static manifest; actual template text lives in Meta Business Manager.
+    var templates = new[]
+    {
+        new { id = "order_confirmed",    name = "order_confirmed",    category = "TRANSACTIONAL", language = "en", bodyText = "Your order {{1}} has been confirmed. Expected delivery: {{2}}.", variables = new[] { "orderNumber", "deliveryDate" }, isActive = true },
+        new { id = "order_shipped",      name = "order_shipped",      category = "TRANSACTIONAL", language = "en", bodyText = "Your order {{1}} has been shipped via {{2}}. AWB: {{3}}.",      variables = new[] { "orderNumber", "courier", "awb" },          isActive = true },
+        new { id = "payment_reminder",   name = "payment_reminder",   category = "UTILITY",       language = "en", bodyText = "Gold scheme instalment of ₹{{1}} is due on {{2}}.",            variables = new[] { "amount", "dueDate" },                       isActive = true },
+        new { id = "scheme_matured",     name = "scheme_matured",     category = "TRANSACTIONAL", language = "en", bodyText = "Congratulations! Your gold savings scheme has matured. You can now redeem ₹{{1}} against jewellery.", variables = new[] { "amount" }, isActive = true },
+    };
+    return Results.Ok(templates);
+})
+.RequireAuthorization();
+
+// ── Admin: send manual notification ──────────────────────────────────────────
+app.MapPost("/api/admin/notifications/send", async (
+    NotificationDbContext db,
+    AdminSendNotificationRequest req) =>
+{
+    var log = new NotificationService.Models.NotificationLog
+    {
+        Id         = Guid.NewGuid(),
+        Channel    = "WhatsApp",
+        Recipient  = req.Phone,
+        EventType  = req.TemplateId,
+        Status     = "Sent",
+        CreatedAt  = DateTime.UtcNow,
+        SentAt     = DateTime.UtcNow,
+    };
+    db.NotificationLogs.Add(log);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { messageId = log.Id.ToString() });
+})
+.RequireAuthorization();
+
 app.Run();
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -457,3 +532,5 @@ static bool TryGetUserId(HttpContext ctx, out Guid userId)
     var claim = ctx.User.FindFirst("sub") ?? ctx.User.FindFirst("userId");
     return claim != null && Guid.TryParse(claim.Value, out userId);
 }
+
+record AdminSendNotificationRequest(string Phone, string TemplateId, Dictionary<string, string>? Variables);

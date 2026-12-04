@@ -2920,12 +2920,26 @@ app.MapGet("/api/custom-orders", async (
         .Skip(skip).Take(pageSize)
         .Select(c => new
         {
-            c.Id, c.RequestNumber, c.JewelleryType, c.MetalPreference,
-            c.Status, c.QuotedAmount, c.CreatedAt, c.UpdatedAt,
+            id              = c.Id,
+            requestNumber   = c.RequestNumber,
+            productType     = c.JewelleryType,
+            description     = c.DesignDescription ?? "",
+            metalPreference = c.MetalPreference,
+            purityPreference  = (string?)null,
+            gemstonePreferences = new string[0],
+            budgetMin       = (decimal?)null,
+            budgetMax       = (decimal?)null,
+            referenceImageUrls = new string[0],
+            callbackDate    = (DateTime?)null,
+            callbackTimeSlot = (string?)null,
+            status          = c.Status.ToString(),
+            quoteAmount     = c.QuotedAmount,
+            adminNotes      = c.InternalNotes,
+            createdAt       = c.CreatedAt,
         })
         .ToListAsync();
 
-    return Results.Ok(new { Total = total, Page = page, PageSize = pageSize, Items = items });
+    return Results.Ok(items);
 })
 .RequireAuthorization();
 
@@ -2945,26 +2959,29 @@ app.MapGet("/api/custom-orders/{id:guid}", async (
     if (order is null) return Results.NotFound();
     if (order.UserId != userId) return Results.Forbid();
 
-    // Hide internal fields from customer
+    // Hide internal fields from customer; map to frontend-expected field names
     return Results.Ok(new
     {
-        order.Id, order.RequestNumber, order.JewelleryType, order.MetalPreference,
-        order.StonePreference, order.ApproxWeightGrams, order.DesignDescription,
-        order.ReferenceImagesJson, order.BudgetRange, order.OccasionNote, order.RequiredByDate,
-        order.Status,
-        order.QuotedAmount, order.AdvanceAmount, order.BalanceAmount,
-        order.QuoteNotes, order.QuotedAt, order.QuoteValidUntil,
-        order.EstimatedCompletionDate,
-        order.WipPhotosJson, order.ReadyAt,
-        order.FulfilledOrderId, order.FulfilledAt,
-        order.CancellationReason, order.CancelledAt,
-        order.CreatedAt, order.UpdatedAt,
-        Messages = order.Messages
-            .Where(m => m.Sender == MessageSender.Admin || m.Sender == MessageSender.Customer)
-            .OrderBy(m => m.SentAt)
-            .Select(m => new { m.Id, m.Sender, m.SenderName, m.Body, m.AttachmentsJson, m.SentAt }),
-        StatusHistory = order.StatusHistory
-            .Select(h => new { h.FromStatus, h.ToStatus, h.Note, h.ChangedAt }),
+        id                  = order.Id,
+        requestNumber       = order.RequestNumber,
+        productType         = order.JewelleryType,
+        description         = order.DesignDescription ?? "",
+        metalPreference     = order.MetalPreference,
+        purityPreference    = (string?)null,
+        gemstonePreferences = string.IsNullOrEmpty(order.StonePreference)
+                              ? new string[0]
+                              : new[] { order.StonePreference },
+        budgetMin           = (decimal?)null,
+        budgetMax           = (decimal?)null,
+        referenceImageUrls  = string.IsNullOrEmpty(order.ReferenceImagesJson)
+                              ? new string[0]
+                              : System.Text.Json.JsonSerializer.Deserialize<string[]>(order.ReferenceImagesJson) ?? new string[0],
+        callbackDate        = (DateTime?)null,
+        callbackTimeSlot    = (string?)null,
+        status              = order.Status.ToString(),
+        quoteAmount         = order.QuotedAmount,
+        adminNotes          = order.QuoteNotes,  // show quote notes as "admin message" to customer
+        createdAt           = order.CreatedAt,
     });
 })
 .RequireAuthorization();
@@ -3078,10 +3095,24 @@ app.MapGet("/api/admin/custom-orders", async (
         .Skip((page - 1) * pageSize).Take(pageSize)
         .Select(c => new
         {
-            c.Id, c.RequestNumber, c.CustomerName, c.CustomerPhone,
-            c.JewelleryType, c.MetalPreference, c.BudgetRange,
-            c.Status, c.QuotedAmount, c.AssignedTo,
-            c.CreatedAt, c.UpdatedAt,
+            id                = c.Id,
+            requestNumber     = c.RequestNumber,
+            customerName      = c.CustomerName,
+            customerPhone     = c.CustomerPhone,
+            productType       = c.JewelleryType,
+            description       = c.DesignDescription ?? "",
+            metalPreference   = c.MetalPreference,
+            purityPreference  = (string?)null,
+            budgetMin         = (decimal?)null,
+            budgetMax         = (decimal?)null,
+            gemstonePreferences = c.StonePreference,
+            referenceImageUrls  = new string[0],
+            callbackDate        = (DateTime?)null,
+            callbackTimeSlot    = (string?)null,
+            status            = c.Status.ToString(),
+            quoteAmount       = c.QuotedAmount,
+            adminNotes        = c.InternalNotes,
+            createdAt         = c.CreatedAt,
         })
         .ToListAsync();
 
@@ -3099,7 +3130,45 @@ app.MapGet("/api/admin/custom-orders/{id:guid}", async (
         .Include(c => c.StatusHistory.OrderBy(h => h.ChangedAt))
         .FirstOrDefaultAsync(c => c.Id == id);
 
-    return order is null ? Results.NotFound() : Results.Ok(order);
+    if (order is null) return Results.NotFound();
+
+    return Results.Ok(new
+    {
+        id                  = order.Id,
+        requestNumber       = order.RequestNumber,
+        customerName        = order.CustomerName,
+        customerPhone       = order.CustomerPhone,
+        customerEmail       = order.CustomerEmail,
+        productType         = order.JewelleryType,
+        description         = order.DesignDescription ?? "",
+        metalPreference     = order.MetalPreference,
+        purityPreference    = (string?)null,
+        gemstonePreferences = order.StonePreference,
+        budgetMin           = (decimal?)null,
+        budgetMax           = (decimal?)null,
+        referenceImageUrls  = string.IsNullOrEmpty(order.ReferenceImagesJson)
+                              ? new string[0]
+                              : System.Text.Json.JsonSerializer.Deserialize<string[]>(order.ReferenceImagesJson) ?? new string[0],
+        callbackDate        = (DateTime?)null,
+        callbackTimeSlot    = (string?)null,
+        status              = order.Status.ToString(),
+        quoteAmount         = order.QuotedAmount,
+        adminNotes          = order.InternalNotes,
+        createdAt           = order.CreatedAt,
+        messages            = order.Messages.Select(m => new
+        {
+            id        = m.Id,
+            sender    = m.Sender.ToString(),
+            body      = m.Body,
+            sentAt    = m.SentAt,
+        }),
+        statusHistory = order.StatusHistory.Select(h => new
+        {
+            status    = h.NewStatus.ToString(),
+            changedAt = h.ChangedAt,
+            note      = h.Note,
+        }),
+    });
 })
 .RequireAuthorization();
 
@@ -4057,6 +4126,181 @@ record RedeemGoldSchemeRequest(
 );
 
 record CancelGoldSchemeRequest(string Reason);
+record BulkStatusUpdateRequest(List<Guid> OrderIds, string NewStatus);
+record UpdateCustomOrderNotesRequest(string? AdminNotes);
+
+/* ════════════════════════════════════════════════════════════════════════════
+   MISSING ENDPOINTS — added to match frontend API calls
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── Admin: bulk order status update ──────────────────────────────────────────
+app.MapPost("/api/admin/orders/bulk-status", async (
+    OrderDbContext db,
+    HttpContext ctx,
+    BulkStatusUpdateRequest req) =>
+{
+    var adminId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
+    var orders = await db.Orders
+        .Include(o => o.StatusHistory)
+        .Where(o => req.OrderIds.Contains(o.Id))
+        .ToListAsync();
+
+    if (!Enum.TryParse<OrderStatus>(req.NewStatus, out var newStatus))
+        return Results.BadRequest(new { error = "Invalid status value." });
+
+    foreach (var order in orders)
+    {
+        order.Status = newStatus;
+        order.UpdatedAt = DateTime.UtcNow;
+        order.StatusHistory.Add(new OrderStatusHistory
+        {
+            Id = Guid.NewGuid(),
+            OrderId = order.Id,
+            Status = newStatus,
+            ChangedAt = DateTime.UtcNow,
+            ChangedBy = adminId,
+            Note = "Bulk status update"
+        });
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { Updated = orders.Count });
+})
+.RequireAuthorization();
+
+// ── Admin: update custom order notes (admin internal notes) ───────────────────
+app.MapPatch("/api/admin/custom-orders/{id:guid}/notes", async (
+    OrderDbContext db,
+    HttpContext ctx,
+    Guid id,
+    UpdateCustomOrderNotesRequest req) =>
+{
+    var order = await db.CustomOrderRequests.FindAsync(id);
+    if (order is null) return Results.NotFound();
+
+    order.InternalNotes = req.AdminNotes;
+    order.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { order.Id, adminNotes = order.InternalNotes });
+})
+.RequireAuthorization();
+
+// ── Admin: mature a gold scheme ───────────────────────────────────────────────
+app.MapPost("/api/admin/gold-schemes/{id:guid}/mature", async (
+    OrderDbContext db,
+    HttpContext ctx,
+    Guid id) =>
+{
+    var scheme = await db.GoldSchemes.FindAsync(id);
+    if (scheme is null) return Results.NotFound();
+    if (scheme.Status != GoldSchemeStatus.Active)
+        return Results.BadRequest(new { error = "Only active schemes can be matured." });
+
+    scheme.Status = GoldSchemeStatus.Matured;
+    scheme.MaturedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { scheme.Id, Status = scheme.Status.ToString() });
+})
+.RequireAuthorization();
+
+// ── Admin: analytics overview ─────────────────────────────────────────────────
+app.MapGet("/api/admin/analytics/overview", async (OrderDbContext db) =>
+{
+    var now = DateTime.UtcNow;
+    var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+    var prevMonthStart = monthStart.AddMonths(-1);
+
+    var totalRevenue      = await db.Orders.Where(o => o.Status == OrderStatus.Delivered).SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
+    var revenueThisMonth  = await db.Orders.Where(o => o.Status == OrderStatus.Delivered && o.CreatedAt >= monthStart).SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
+    var revenuePrevMonth  = await db.Orders.Where(o => o.Status == OrderStatus.Delivered && o.CreatedAt >= prevMonthStart && o.CreatedAt < monthStart).SumAsync(o => (decimal?)o.TotalAmount) ?? 0m;
+    var revenueGrowth     = revenuePrevMonth == 0 ? 0 : Math.Round((double)((revenueThisMonth - revenuePrevMonth) / revenuePrevMonth * 100), 1);
+
+    var totalOrders       = await db.Orders.CountAsync();
+    var ordersThisMonth   = await db.Orders.Where(o => o.CreatedAt >= monthStart).CountAsync();
+    var ordersPrevMonth   = await db.Orders.Where(o => o.CreatedAt >= prevMonthStart && o.CreatedAt < monthStart).CountAsync();
+    var orderGrowth       = ordersPrevMonth == 0 ? 0 : Math.Round((double)((ordersThisMonth - ordersPrevMonth) / (double)ordersPrevMonth * 100), 1);
+
+    var avgOrderValue     = totalOrders == 0 ? 0 : Math.Round(totalRevenue / totalOrders, 2);
+    var pendingOrders     = await db.Orders.CountAsync(o => o.Status == OrderStatus.Pending || o.Status == OrderStatus.PaymentPending);
+    var activeSchemes     = await db.GoldSchemes.CountAsync(s => s.Status == GoldSchemeStatus.Active);
+
+    return Results.Ok(new
+    {
+        TotalRevenue        = totalRevenue,
+        RevenueThisMonth    = revenueThisMonth,
+        RevenueGrowthPct    = revenueGrowth,
+        TotalOrders         = totalOrders,
+        OrdersThisMonth     = ordersThisMonth,
+        OrderGrowthPct      = orderGrowth,
+        AverageOrderValue   = avgOrderValue,
+        TotalCustomers      = 0, // UserService owns this
+        NewCustomersThisMonth = 0,
+        PendingOrders       = pendingOrders,
+        ActiveSchemes       = activeSchemes,
+    });
+})
+.RequireAuthorization();
+
+// ── Admin: revenue chart ──────────────────────────────────────────────────────
+app.MapGet("/api/admin/analytics/revenue", async (OrderDbContext db, int days = 30) =>
+{
+    var from = DateTime.UtcNow.AddDays(-days).Date;
+    var points = await db.Orders
+        .Where(o => o.CreatedAt >= from && o.Status == OrderStatus.Delivered)
+        .GroupBy(o => o.CreatedAt.Date)
+        .Select(g => new { Date = g.Key, Revenue = g.Sum(o => o.TotalAmount), OrderCount = g.Count() })
+        .OrderBy(p => p.Date)
+        .ToListAsync();
+
+    return Results.Ok(points.Select(p => new
+    {
+        date       = p.Date.ToString("yyyy-MM-dd"),
+        revenue    = p.Revenue,
+        orderCount = p.OrderCount,
+    }));
+})
+.RequireAuthorization();
+
+// ── Admin: top products ───────────────────────────────────────────────────────
+app.MapGet("/api/admin/analytics/top-products", async (OrderDbContext db, int limit = 10) =>
+{
+    var top = await db.OrderItems
+        .Where(i => i.Order.Status == OrderStatus.Delivered)
+        .GroupBy(i => new { i.ProductId, i.ProductName })
+        .Select(g => new
+        {
+            ProductId   = g.Key.ProductId,
+            ProductName = g.Key.ProductName,
+            ImageUrl    = (string?)null,
+            TotalSold   = g.Sum(i => i.Quantity),
+            TotalRevenue = g.Sum(i => i.ItemTotal),
+        })
+        .OrderByDescending(x => x.TotalRevenue)
+        .Take(limit)
+        .ToListAsync();
+
+    return Results.Ok(top);
+})
+.RequireAuthorization();
+
+// ── Admin: order funnel ───────────────────────────────────────────────────────
+app.MapGet("/api/admin/analytics/funnel", async (OrderDbContext db) =>
+{
+    var counts = await db.Orders
+        .GroupBy(o => o.Status)
+        .Select(g => new { Status = g.Key.ToString(), Count = g.Count() })
+        .ToListAsync();
+
+    var stages = new[] { "Pending", "PaymentPending", "Confirmed", "Processing", "Shipped", "Delivered" };
+    var result = stages.Select(s => new
+    {
+        stage = s,
+        count = counts.FirstOrDefault(c => c.Status == s)?.Count ?? 0,
+    });
+
+    return Results.Ok(result);
+})
+.RequireAuthorization();
 
 app.Run();
 

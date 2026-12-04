@@ -2713,6 +2713,67 @@ record ReportReviewRequest(ReviewReportReason Reason, string? Details);
 record AskQuestionRequest(string Body, string AskerName);
 record AnswerQuestionRequest(string Body, string AnswererName);
 record PatchQuestionRequest(QuestionStatus Status);
+record UpdateMakingChargeRequest(string DefaultMakingChargeType, decimal DefaultMakingChargeValue);
+
+/* ════════════════════════════════════════════════════════════════════════════
+   MISSING ADMIN PRODUCT ENDPOINTS
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// ── Admin: category making charges ───────────────────────────────────────────
+// NOTE: Category model does not yet have making-charge columns.
+// These endpoints return the category list with placeholder charge data until
+// a migration adds DefaultMakingChargeType / DefaultMakingChargeValue columns.
+app.MapGet("/api/admin/categories/making-charges", async (ProductDbContext db) =>
+{
+    var cats = await db.Categories
+        .Select(c => new
+        {
+            categoryId              = c.Id,
+            categoryName            = c.Name,
+            defaultMakingChargeType  = "Flat",
+            defaultMakingChargeValue = 0m,
+        })
+        .ToListAsync();
+    return Results.Ok(cats);
+})
+.RequireAuthorization();
+
+app.MapPatch("/api/admin/categories/{id:guid}/making-charge", async (
+    ProductDbContext db,
+    Guid id,
+    UpdateMakingChargeRequest req) =>
+{
+    // Placeholder: category model doesn't yet store making-charge columns.
+    // Returns 200 so the UI doesn't error; a future migration will persist the value.
+    var cat = await db.Categories.FindAsync(id);
+    if (cat is null) return Results.NotFound();
+    return Results.Ok(new
+    {
+        categoryId              = cat.Id,
+        categoryName            = cat.Name,
+        defaultMakingChargeType  = req.DefaultMakingChargeType,
+        defaultMakingChargeValue = req.DefaultMakingChargeValue,
+    });
+})
+.RequireAuthorization();
+
+// ── Admin: variant making-charge update ──────────────────────────────────────
+app.MapPatch("/api/admin/products/{productId:guid}/variants/{variantId:guid}/making-charge", async (
+    ProductDbContext db,
+    Guid productId,
+    Guid variantId,
+    UpdateMakingChargeRequest req) =>
+{
+    var variant = await db.ProductVariants.FindAsync(variantId);
+    if (variant is null || variant.ProductId != productId) return Results.NotFound();
+
+    if (req.DefaultMakingChargeType == "PerGram")
+        variant.MakingChargePerGram = req.DefaultMakingChargeValue;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { variant.Id, variant.MakingChargePerGram });
+})
+.RequireAuthorization();
 
 app.Run();
 

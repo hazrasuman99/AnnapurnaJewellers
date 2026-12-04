@@ -19,6 +19,7 @@ import GoldScheme from "../account/pages/GoldScheme";
 import GoldSchemeDetail from "../account/pages/GoldSchemeDetail";
 import CustomOrders from "../account/pages/CustomOrders";
 import CustomOrder from "../account/pages/CustomOrder";
+import CustomOrderDetail from "../account/pages/CustomOrderDetail";
 import ReturnRequest from "../account/pages/ReturnRequest";
 
 // ===== Admin =====
@@ -103,6 +104,7 @@ export default function AppRoutes() {
         {/* Custom Orders */}
         <Route path="custom-orders" element={<CustomOrders />} />
         <Route path="custom-orders/new" element={<CustomOrder />} />
+        <Route path="custom-orders/:id" element={<CustomOrderDetail />} />
       </Route>
 
       {/* ================= Admin ================= */}

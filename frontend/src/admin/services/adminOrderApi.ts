@@ -82,7 +82,7 @@ export const assignShipment = (
   id: string,
   payload: { awbCode: string; shippingProvider: string; estimatedDelivery?: string }
 ): Promise<void> =>
-  api.post(`/admin/orders/${id}/shipment`, payload).then(() => {});
+  api.post(`/admin/orders/${id}/shipping`, payload).then(() => {});
 
 export const confirmCod = (id: string): Promise<void> =>
   api.post(`/admin/orders/${id}/cod-confirm`).then(() => {});
