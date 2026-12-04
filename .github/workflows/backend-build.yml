@@ -1,0 +1,27 @@
+name: Backend Build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: Build & Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore Backend/AnnapurnaJewellers.sln
+
+      - name: Build (no warnings as errors)
+        run: dotnet build Backend/AnnapurnaJewellers.sln --no-restore --configuration Release
