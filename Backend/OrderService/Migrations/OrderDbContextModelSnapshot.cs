@@ -544,7 +544,6 @@ namespace OrderService.Migrations
             modelBuilder.Entity("OrderService.Models.Order", b =>
                 {
                     b.Navigation("Items");
-                    b.Navigation("StatusHistory");
                 });
 
             modelBuilder.Entity("OrderService.Models.CheckoutSession", b =>
