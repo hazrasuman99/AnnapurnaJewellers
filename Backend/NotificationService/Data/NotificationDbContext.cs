@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using NotificationService.Models;
 
 namespace NotificationService.Data;
@@ -8,6 +9,12 @@ public class NotificationDbContext(DbContextOptions<NotificationDbContext> optio
 {
     public DbSet<NotificationLog>        NotificationLogs        => Set<NotificationLog>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        optionsBuilder.ConfigureWarnings(w =>
+            w.Ignore(RelationalEventId.PendingModelChangesWarning));
+    }
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
