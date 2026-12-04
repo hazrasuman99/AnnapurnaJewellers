@@ -2525,10 +2525,10 @@ app.MapGet("/api/admin/dashboard/orders", async (
         .OrderBy(x => x.Date)
         .ToListAsync();
 
-    // Top payment methods
+    // Top payment methods (grouped by coupon presence as proxy since Order has no PaymentMethod field)
     var byPayment = await db.Orders
         .Where(o => o.CreatedAt >= since)
-        .GroupBy(o => o.PaymentMethod)
+        .GroupBy(o => o.CouponCode != null ? "Coupon" : "Standard")
         .Select(g => new { Method = g.Key, Count = g.Count() })
         .ToListAsync();
 
@@ -2557,7 +2557,7 @@ app.MapGet("/api/admin/dashboard/orders/today", async (OrderDbContext db) =>
     var today = DateTime.UtcNow.Date;
 
     var pending = await db.Orders
-        .CountAsync(o => o.Status == OrderStatus.Pending || o.Status == OrderStatus.PaymentPending);
+        .CountAsync(o => o.Status == OrderStatus.PaymentPending || o.Status == OrderStatus.VerificationPending);
 
     var todayStats = await db.Orders
         .Where(o => o.CreatedAt >= today)
@@ -3190,7 +3190,7 @@ app.MapGet("/api/admin/custom-orders/{id:guid}", async (
         }),
         statusHistory = order.StatusHistory.Select(h => new
         {
-            status    = h.NewStatus.ToString(),
+            status    = h.ToStatus.ToString(),
             changedAt = h.ChangedAt,
             note      = h.Note,
         }),
@@ -3407,7 +3407,7 @@ app.MapPost("/api/admin/orders/{id:guid}/shipment", async (
     var userId = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "admin";
 
     var order = await db.Orders
-        .Include(o => o.OrderItems)
+        .Include(o => o.Items)
         .FirstOrDefaultAsync(o => o.Id == id);
     if (order is null) return Results.NotFound();
 
@@ -4076,13 +4076,14 @@ app.MapPost("/api/admin/orders/bulk-status", async (
 
     foreach (var order in orders)
     {
+        var prevStatus = order.Status;
         order.Status = newStatus;
-        order.UpdatedAt = DateTime.UtcNow;
         order.StatusHistory.Add(new OrderStatusHistory
         {
             Id = Guid.NewGuid(),
             OrderId = order.Id,
-            Status = newStatus,
+            FromStatus = prevStatus,
+            ToStatus = newStatus,
             ChangedAt = DateTime.UtcNow,
             ChangedBy = adminId,
             Note = "Bulk status update"
@@ -4147,7 +4148,7 @@ app.MapGet("/api/admin/analytics/overview", async (OrderDbContext db) =>
     var orderGrowth       = ordersPrevMonth == 0 ? 0 : Math.Round((double)((ordersThisMonth - ordersPrevMonth) / (double)ordersPrevMonth * 100), 1);
 
     var avgOrderValue     = totalOrders == 0 ? 0 : Math.Round(totalRevenue / totalOrders, 2);
-    var pendingOrders     = await db.Orders.CountAsync(o => o.Status == OrderStatus.Pending || o.Status == OrderStatus.PaymentPending);
+    var pendingOrders     = await db.Orders.CountAsync(o => o.Status == OrderStatus.PaymentPending || o.Status == OrderStatus.VerificationPending);
     var activeSchemes     = await db.GoldSchemes.CountAsync(s => s.Status == GoldSchemeStatus.Active);
 
     return Results.Ok(new

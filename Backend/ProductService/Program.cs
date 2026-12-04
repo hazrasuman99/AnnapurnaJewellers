@@ -1574,13 +1574,13 @@ async Task UpdateProductStatusFromStock(ProductDbContext db, ProductVariant vari
     if (!managed.Contains(product.Status)) return;
 
     if (variant.IsMadeToOrder)
-        product.Status = (int)ProductStatus.MadeToOrder;
+        product.Status = ProductStatus.MadeToOrder;
     else if (variant.StockQuantity <= 0)
-        product.Status = (int)ProductStatus.OutOfStock;
+        product.Status = ProductStatus.OutOfStock;
     else if (variant.StockQuantity <= variant.LowStockThreshold)
-        product.Status = (int)ProductStatus.LowStock;
+        product.Status = ProductStatus.LowStock;
     else
-        product.Status = (int)ProductStatus.Available;
+        product.Status = ProductStatus.Available;
 }
 
 // ── Admin: set absolute stock level (restock) ─────────────────────────────────
