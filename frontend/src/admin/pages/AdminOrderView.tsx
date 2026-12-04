@@ -40,10 +40,11 @@ export default function AdminOrderView() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
-  // AWB form
+  // Shipment form
   const [showAwbForm, setShowAwbForm] = useState(false);
-  const [awbCode, setAwbCode] = useState("");
-  const [provider, setProvider] = useState("");
+  const [trackingId, setTrackingId] = useState("");
+  const [courierName, setCourierName] = useState("");
+  const [trackingUrl, setTrackingUrl] = useState("");
   const [eta, setEta] = useState("");
   const [savingAwb, setSavingAwb] = useState(false);
 
@@ -79,10 +80,20 @@ export default function AdminOrderView() {
     if (!orderId) return;
     setSavingAwb(true);
     try {
-      await assignShipment(orderId, { awbCode, shippingProvider: provider, estimatedDelivery: eta || undefined });
-      setOrder((o) => o ? { ...o, awbCode, shippingProvider: provider, estimatedDelivery: eta || null } : o);
+      await assignShipment(orderId, {
+        courierName,
+        trackingId,
+        trackingUrl: trackingUrl || undefined,
+        estimatedDeliveryDate: eta || undefined,
+      });
+      setOrder((o) => o ? {
+        ...o,
+        awbCode: trackingId,
+        shippingProvider: courierName,
+        estimatedDelivery: eta || null,
+      } : o);
       setShowAwbForm(false);
-      setAwbCode(""); setProvider(""); setEta("");
+      setTrackingId(""); setCourierName(""); setTrackingUrl(""); setEta("");
       showToast("Shipment details saved ✓");
     } catch {
       showToast("Failed to save shipment");
@@ -226,14 +237,14 @@ export default function AdminOrderView() {
             onClick={() => setShowAwbForm(!showAwbForm)}
             className="text-xs text-amber-600 hover:text-amber-800"
           >
-            {order.awbCode ? "Update AWB" : "+ Assign AWB"}
+            {order.awbCode ? "Update Shipment" : "+ Assign Shipment"}
           </button>
         </div>
 
         {order.awbCode ? (
           <div className="text-sm space-y-1">
-            <p><span className="text-gray-500">AWB:</span> <span className="font-mono font-medium">{order.awbCode}</span></p>
-            <p><span className="text-gray-500">Provider:</span> {order.shippingProvider}</p>
+            <p><span className="text-gray-500">Tracking ID:</span> <span className="font-mono font-medium">{order.awbCode}</span></p>
+            <p><span className="text-gray-500">Courier:</span> {order.shippingProvider}</p>
             {order.estimatedDelivery && (
               <p><span className="text-gray-500">ETA:</span> {new Date(order.estimatedDelivery).toLocaleDateString("en-IN")}</p>
             )}
@@ -244,21 +255,12 @@ export default function AdminOrderView() {
 
         {showAwbForm && (
           <div className="border-t pt-3 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-gray-500 mb-1">AWB Code *</label>
-                <input
-                  value={awbCode}
-                  onChange={(e) => setAwbCode(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  placeholder="e.g. 123456789"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-gray-500 mb-1">Provider *</label>
+                <label className="block text-xs text-gray-500 mb-1">Courier / Provider *</label>
                 <select
-                  value={provider}
-                  onChange={(e) => setProvider(e.target.value)}
+                  value={courierName}
+                  onChange={(e) => setCourierName(e.target.value)}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
                 >
                   <option value="">Select…</option>
@@ -269,6 +271,24 @@ export default function AdminOrderView() {
                   <option value="FedEx">FedEx</option>
                   <option value="Other">Other</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Tracking ID / AWB *</label>
+                <input
+                  value={trackingId}
+                  onChange={(e) => setTrackingId(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  placeholder="e.g. 123456789012"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Tracking URL</label>
+                <input
+                  value={trackingUrl}
+                  onChange={(e) => setTrackingUrl(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  placeholder="https://…"
+                />
               </div>
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Estimated Delivery</label>
@@ -283,12 +303,12 @@ export default function AdminOrderView() {
             <div className="flex gap-2">
               <button
                 onClick={handleAssignAwb}
-                disabled={!awbCode || !provider || savingAwb}
+                disabled={!trackingId || !courierName || savingAwb}
                 className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50 transition"
               >
                 {savingAwb ? "Saving…" : "Save Shipment"}
               </button>
-              <button onClick={() => setShowAwbForm(false)} className="text-sm text-gray-500 hover:text-gray-700">
+              <button onClick={() => { setShowAwbForm(false); setTrackingId(""); setCourierName(""); setTrackingUrl(""); setEta(""); }} className="text-sm text-gray-500 hover:text-gray-700">
                 Cancel
               </button>
             </div>

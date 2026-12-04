@@ -25,8 +25,15 @@ export interface NotificationLog {
 export const getWaTemplates = (): Promise<WaTemplate[]> =>
   api.get("/admin/notifications/templates").then((r) => r.data);
 
-export const updateTemplate = (id: string, payload: Partial<{ bodyText: string; isActive: boolean }>): Promise<WaTemplate> =>
-  api.patch(`/admin/notifications/templates/${id}`, payload).then((r) => r.data);
+export interface WhatsAppStats {
+  totalSent: number;
+  totalDelivered: number;
+  totalFailed: number;
+  deliveryRate: number;
+}
+
+export const getWhatsAppStats = (): Promise<WhatsAppStats> =>
+  api.get("/admin/notifications/whatsapp-stats").then((r) => r.data);
 
 export const sendManualMessage = (payload: {
   phone: string;

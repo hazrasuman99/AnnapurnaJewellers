@@ -80,12 +80,17 @@ export const updateOrderStatus = (id: string, newStatus: string): Promise<void> 
 
 export const assignShipment = (
   id: string,
-  payload: { awbCode: string; shippingProvider: string; estimatedDelivery?: string }
+  payload: {
+    courierName: string;
+    trackingId: string;
+    trackingUrl?: string;
+    estimatedDeliveryDate?: string;
+  }
 ): Promise<void> =>
-  api.post(`/admin/orders/${id}/shipping`, payload).then(() => {});
+  api.put(`/admin/orders/${id}/shipping`, payload).then(() => {});
 
 export const confirmCod = (id: string): Promise<void> =>
-  api.post(`/admin/orders/${id}/cod-confirm`).then(() => {});
+  api.post(`/admin/orders/${id}/confirm-cod`).then(() => {});
 
 export const bulkUpdateStatus = (
   orderIds: string[],

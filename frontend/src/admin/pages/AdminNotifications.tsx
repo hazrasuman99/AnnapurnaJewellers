@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   getWaTemplates,
-  updateTemplate,
   sendManualMessage,
   getNotificationLogs,
   type WaTemplate,
@@ -56,11 +55,6 @@ export default function AdminNotifications() {
       setLoading(false);
     }
   }, [tab, logChannel, logStatus, logPage]);
-
-  const handleToggleTemplate = async (t: WaTemplate) => {
-    const updated = await updateTemplate(t.id, { isActive: !t.isActive });
-    setTemplates((prev) => prev.map((x) => x.id === t.id ? updated : x));
-  };
 
   const handleSelectTemplate = (t: WaTemplate) => {
     setSelectedTemplate(t);
@@ -146,14 +140,11 @@ export default function AdminNotifications() {
                     )}
                   </div>
                   <div className="flex flex-col items-end gap-2 flex-shrink-0">
-                    <button
-                      onClick={() => handleToggleTemplate(t)}
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
-                        t.isActive ? "bg-green-100 text-green-700 hover:bg-green-200" : "bg-gray-100 text-gray-500 hover:bg-gray-200"
-                      }`}
-                    >
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                      t.isActive ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
+                    }`}>
                       {t.isActive ? "Active" : "Inactive"}
-                    </button>
+                    </span>
                     <button
                       onClick={() => { setTab("send"); handleSelectTemplate(t); }}
                       className="text-xs text-amber-600 hover:text-amber-800 font-medium"
