@@ -29,8 +29,11 @@ import RecommendedProducts from "../products/components/RecommendedProducts";
 import ContactModal from "../components/ContactModal";
 import StoreLocationModal from "../components/StoreLocationModal";
 
+import { useAuth } from "../contexts/AuthContext";
+
 export default function ProductDetailsPage() {
   const { productId } = useParams<{ productId: string }>();
+  const { isAuthenticated } = useAuth();
 
   // Opening another product (e.g. from "You may also like") starts at the top of the page
   useEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [productId]);
@@ -61,6 +64,8 @@ export default function ProductDetailsPage() {
   // Check if current variant is in wishlist
   useEffect(() => {
     if (!productId || !selectedVariant) return;
+    // Guests have no wishlist; asking would only return 401
+    if (!isAuthenticated) { setWishlistItemId(null); return; }
     getWishlist()
       .then((items) => {
         const match = items.find(
@@ -69,7 +74,7 @@ export default function ProductDetailsPage() {
         setWishlistItemId(match?.id ?? null);
       })
       .catch(() => setWishlistItemId(null));
-  }, [productId, selectedVariant]);
+  }, [productId, selectedVariant, isAuthenticated]);
 
   // Fetch live price when variant changes
   const fetchLivePrice = useCallback(

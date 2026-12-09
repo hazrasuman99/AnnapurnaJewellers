@@ -10,17 +10,39 @@ const api = axios.create({ baseURL: "/api" });
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (token && !(config as { _retriedWithoutAuth?: boolean })._retriedWithoutAuth) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
+/** Fired when the saved login is rejected; AuthContext listens and clears its state. */
+export const AUTH_EXPIRED_EVENT = "auth:expired";
+
+/** Screens that only make sense when signed in; elsewhere an expired login is dropped quietly. */
+const SIGNED_IN_ONLY = /^\/(account|checkout|admin)(\/|$)/;
+
 api.interceptors.response.use(
   (res) => res,
-  async (err) => {
-    if (err.response?.status === 401) {
+  async (err: AxiosError) => {
+    const config = err.config as (typeof err.config & { _retriedWithoutAuth?: boolean }) | undefined;
+    const hadToken = !!config?.headers?.Authorization;
+
+    if (err.response?.status === 401 && hadToken) {
+      // Saved login is expired or rejected: forget it everywhere.
       localStorage.removeItem("token");
+      localStorage.removeItem("user");
       localStorage.removeItem("role");
-      window.location.href = "/";
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+
+      if (SIGNED_IN_ONLY.test(window.location.pathname)) {
+        window.location.href = "/";
+        return Promise.reject(err);
+      }
+      // Public page (product, shop, home…): try once more as a guest so it still loads.
+      if (config && !config._retriedWithoutAuth) {
+        config._retriedWithoutAuth = true;
+        delete config.headers.Authorization;
+        return api.request(config);
+      }
     }
     return Promise.reject(err);
   },

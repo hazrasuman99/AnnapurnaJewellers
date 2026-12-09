@@ -6,6 +6,7 @@ import {
   ReactNode,
 } from "react";
 import api from "../utils/axios";
+import { AUTH_EXPIRED_EVENT } from "../api/client";
 
 export type UserRole = "Admin" | "Customer";
 
@@ -54,6 +55,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setToken(null);
     setUser(null);
   };
+
+  /* Saved login rejected by the server (api/client.ts) → sign out in the UI too */
+  useEffect(() => {
+    const onExpired = () => { setToken(null); setUser(null); };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+  }, []);
 
   /* ---------------- RESTORE SESSION ---------------- */
 
