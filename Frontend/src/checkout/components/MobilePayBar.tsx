@@ -1,41 +1,26 @@
+import { Button, PriceTag, StickyActionBar } from "../../components/ui";
+
 type Props = {
   total: number;
   loading: boolean;
   onPay: () => void;
+  /** e.g. no delivery address chosen yet */
+  disabled?: boolean;
+  disabledHint?: string;
+  cod?: boolean;
 };
 
-const MobilePayBar = ({ total, loading, onPay }: Props) => {
-  return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 bg-white px-4 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] md:hidden">
-      <div className="flex items-center justify-between">
-        {/* Amount */}
-        <div>
-          <p className="text-xs text-gray-500">Payable Amount</p>
-          <p className="text-base font-semibold text-gray-900">
-            ₹{total.toLocaleString("en-IN")}
-          </p>
-          <p className="text-[11px] text-gray-500">Inclusive of all taxes</p>
-        </div>
-
-        {/* Pay CTA */}
-        <button
-          disabled={loading}
-          onClick={onPay}
-          className="
-            rounded-md
-            bg-gray-900
-            px-6 py-3
-            text-sm font-medium
-            text-white
-            hover:bg-black
-            disabled:opacity-50
-          "
-        >
-          {loading ? "Processing..." : "Pay Now"}
-        </button>
-      </div>
+/** Phone-only pay bar; follows the same rules as the desktop Pay button. */
+const MobilePayBar = ({ total, loading, onPay, disabled, disabledHint, cod }: Props) => (
+  <StickyActionBar>
+    <div className="min-w-0">
+      <p className="text-xs text-ink-muted truncate">{disabled && disabledHint ? disabledHint : "Payable amount"}</p>
+      <PriceTag amount={total} inclGst />
     </div>
-  );
-};
+    <Button className="ml-auto" loading={loading} disabled={disabled} onClick={onPay}>
+      {cod ? "Place Order" : "Pay Now"}
+    </Button>
+  </StickyActionBar>
+);
 
 export default MobilePayBar;

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type ImageGalleryProps = {
   images: string[];
@@ -7,6 +7,14 @@ type ImageGalleryProps = {
 
 export default function ImageGallery({ images, alt }: ImageGalleryProps) {
   const [activeImage, setActiveImage] = useState(images[0]);
+  const touchX = useRef(0);
+
+  // A new product (e.g. opened from "You may also like") brings new images: show its first one.
+  const imagesKey = images.join("|");
+  useEffect(() => {
+    setActiveImage(images[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imagesKey]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -104,6 +112,13 @@ export default function ImageGallery({ images, alt }: ImageGalleryProps) {
         "
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
+        onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
+        onTouchEnd={(e) => {
+          const dx = e.changedTouches[0].clientX - touchX.current;
+          if (Math.abs(dx) < 40 || images.length < 2) return;
+          const i = images.indexOf(activeImage);
+          setActiveImage(images[(i + (dx < 0 ? 1 : -1) + images.length) % images.length]);
+        }}
       >
         <img
           ref={imgRef}
@@ -115,7 +130,7 @@ export default function ImageGallery({ images, alt }: ImageGalleryProps) {
 
         {/* Hint */}
         <div className="absolute bottom-4 right-4 text-xs text-gray-600 bg-white/80 backdrop-blur px-3 py-1 rounded-full pointer-events-none">
-          Hover to zoom
+          <span className="hidden md:inline">Hover to zoom</span><span className="md:hidden">{images.length > 1 ? `${images.indexOf(activeImage) + 1} / ${images.length} · swipe` : ""}</span>
         </div>
       </div>
     </div>

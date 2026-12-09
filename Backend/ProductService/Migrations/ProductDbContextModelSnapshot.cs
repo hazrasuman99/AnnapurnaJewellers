@@ -67,6 +67,111 @@ namespace ProductService.Migrations
                     b.ToTable("DiamondRates");
                 });
 
+            modelBuilder.Entity("ProductService.Models.GemstoneRate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GemstoneType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Quality")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("RatePerUnit")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("RateUnit")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("GemstoneRates");
+                });
+
+            modelBuilder.Entity("ProductService.Models.HallmarkCertificate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AhcName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("AhcRegistrationNumber")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CertificateNumber")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CertificateUrl")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("GrossWeightGrams")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("numeric(10,4)");
+
+                    b.Property<DateTime>("HallmarkedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Huid")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("Karat")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Purity")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("VariantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("VerificationNote")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("VerifiedBy")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Huid")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HallmarkCertificates_Huid");
+
+                    b.HasIndex("VariantId")
+                        .HasDatabaseName("IX_HallmarkCertificates_VariantId");
+
+                    b.ToTable("HallmarkCertificates");
+                });
+
             modelBuilder.Entity("ProductService.Models.MarketRate", b =>
                 {
                     b.Property<Guid>("Id")
@@ -152,38 +257,82 @@ namespace ProductService.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("SacCode")
-                        .HasColumnType("text");
-
-                    b.Property<int>("Status")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
                     b.Property<DateTime?>("PublishAt")
                         .HasColumnType("timestamp with time zone");
-
-                    b.Property<NpgsqlTsVector>("SearchVector")
-                        .HasColumnType("tsvector");
 
                     b.Property<decimal?>("RatingAverage")
                         .HasPrecision(3, 2)
                         .HasColumnType("numeric(3,2)");
 
                     b.Property<int>("RatingCount")
-                        .HasDefaultValue(0)
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SacCode")
+                        .HasColumnType("text");
+
+                    b.Property<NpgsqlTsVector>("SearchVector")
+                        .HasColumnType("tsvector");
+
+                    b.Property<int>("Status")
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
 
                     b.HasIndex("CategoryId");
 
-                    b.HasIndex("Status");
-
                     b.HasIndex("SearchVector")
-                        .HasDatabaseName("IX_Products_SearchVector")
-                        .HasAnnotation("Npgsql:IndexMethod", "GIN");
+                        .HasDatabaseName("IX_Products_SearchVector");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("SearchVector"), "GIN");
 
                     b.ToTable("Products");
+                });
+
+            modelBuilder.Entity("ProductService.Models.ProductAnswer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AnsweredByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AnswererName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("timezone('utc', now())");
+
+                    b.Property<int>("HelpfulVotes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<bool>("IsFromAdmin")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("QuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("timezone('utc', now())");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuestionId")
+                        .HasDatabaseName("IX_ProductAnswers_QuestionId");
+
+                    b.ToTable("ProductAnswers");
                 });
 
             modelBuilder.Entity("ProductService.Models.ProductImage", b =>
@@ -209,6 +358,48 @@ namespace ProductService.Migrations
                     b.ToTable("ProductImages");
                 });
 
+            modelBuilder.Entity("ProductService.Models.ProductQuestion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AskedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AskerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("timezone('utc', now())");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Status")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId")
+                        .HasDatabaseName("IX_ProductQuestions_ProductId");
+
+                    b.HasIndex("Status")
+                        .HasDatabaseName("IX_ProductQuestions_Status");
+
+                    b.ToTable("ProductQuestions");
+                });
+
             modelBuilder.Entity("ProductService.Models.ProductVariant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -218,13 +409,20 @@ namespace ProductService.Migrations
                     b.Property<decimal>("FinalPrice")
                         .HasColumnType("numeric");
 
+                    b.Property<bool>("IsHallmarked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsMadeToOrder")
-                        .HasDefaultValue(false)
-                        .HasColumnType("boolean");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<int>("LowStockThreshold")
-                        .HasDefaultValue(2)
-                        .HasColumnType("integer");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
 
                     b.Property<decimal>("MakingChargePerGram")
                         .HasColumnType("numeric");
@@ -239,27 +437,24 @@ namespace ProductService.Migrations
                         .HasColumnType("integer");
 
                     b.Property<int>("ReservedQuantity")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
-                    b.Property<int>("StockQuantity")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
-                    b.Property<decimal>("WastagePercentage")
-                        .HasDefaultValue(0m)
-                        .HasColumnType("numeric");
-
-                    b.Property<decimal>("WeightInGrams")
-                        .HasColumnType("numeric");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("Sku")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<bool>("IsHallmarked")
-                        .HasDefaultValue(false)
-                        .HasColumnType("boolean");
+                    b.Property<int>("StockQuantity")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<decimal>("WastagePercentage")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("WeightInGrams")
+                        .HasColumnType("numeric");
 
                     b.HasKey("Id");
 
@@ -270,29 +465,238 @@ namespace ProductService.Migrations
                     b.ToTable("ProductVariants");
                 });
 
-            // MOD-12: StockMovementLog
+            modelBuilder.Entity("ProductService.Models.RateHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("MetalPurityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("NewRate")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("PreviousRate")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MetalPurityId");
+
+                    b.ToTable("RateHistories");
+                });
+
+            modelBuilder.Entity("ProductService.Models.Review", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Body")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("HelpfulVotes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<bool>("IsVerifiedPurchase")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("MediaUrlsJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ModeratedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ModeratedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ModerationNote")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Rating")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(5);
+
+                    b.Property<string>("ReviewerName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Title")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("ProductId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Reviews_ProductId_UserId");
+
+                    b.ToTable("Reviews");
+                });
+
+            modelBuilder.Entity("ProductService.Models.ReviewHelpfulVote", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("VotedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReviewHelpfulVotes_ReviewId_UserId");
+
+                    b.ToTable("ReviewHelpfulVotes");
+                });
+
+            modelBuilder.Entity("ProductService.Models.ReviewReply", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("timezone('utc', now())");
+
+                    b.Property<string>("RepliedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("ReplierName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("timezone('utc', now())");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReviewReplies_ReviewId");
+
+                    b.ToTable("ReviewReplies");
+                });
+
+            modelBuilder.Entity("ProductService.Models.ReviewReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("timezone('utc', now())");
+
+                    b.Property<string>("Details")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Reason")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ReportedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Resolved")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ResolvedBy")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewId")
+                        .HasDatabaseName("IX_ReviewReports_ReviewId");
+
+                    b.HasIndex("ReviewId", "ReportedByUserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReviewReports_ReviewId_UserId");
+
+                    b.ToTable("ReviewReports");
+                });
+
             modelBuilder.Entity("ProductService.Models.StockMovementLog", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("timezone('utc', now())");
+
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasDefaultValueSql("timezone('utc', now())")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<int>("MovementType")
                         .HasColumnType("integer");
 
-                    b.Property<Guid?>("OrderId")
-                        .HasColumnType("uuid");
-
                     b.Property<string>("Note")
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("uuid");
 
                     b.Property<int>("Quantity")
                         .HasColumnType("integer");
@@ -308,99 +712,6 @@ namespace ProductService.Migrations
                         .HasDatabaseName("IX_StockMovementLogs_VariantId_CreatedAt");
 
                     b.ToTable("StockMovementLogs");
-                });
-
-            modelBuilder.Entity("ProductService.Models.RateHistory", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("MetalPurityId")
-                        .HasColumnType("uuid");
-
-                    b.Property<decimal?>("PreviousRate")
-                        .HasColumnType("numeric");
-
-                    b.Property<decimal>("NewRate")
-                        .HasColumnType("numeric");
-
-                    b.Property<string>("ChangedBy")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<DateTime>("ChangedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("MetalPurityId", "ChangedAt");
-
-                    b.ToTable("RateHistories");
-                });
-
-            modelBuilder.Entity("ProductService.Models.GemstoneRate", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("GemstoneType")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Quality")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<decimal>("RatePerUnit")
-                        .HasColumnType("numeric");
-
-                    b.Property<string>("RateUnit")
-                        .IsRequired()
-                        .HasDefaultValue("Ratti")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("GemstoneType", "Quality")
-                        .IsUnique();
-
-                    b.ToTable("GemstoneRates");
-                });
-
-            modelBuilder.Entity("ProductService.Models.VariantGemstone", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ProductVariantId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("GemstoneType")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Quality")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<decimal>("WeightInRatti")
-                        .HasColumnType("numeric");
-
-                    b.Property<int>("Quantity")
-                        .HasDefaultValue(1)
-                        .HasColumnType("integer");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ProductVariantId");
-
-                    b.ToTable("VariantGemstones");
                 });
 
             modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
@@ -434,18 +745,85 @@ namespace ProductService.Migrations
                     b.ToTable("VariantDiamonds");
                 });
 
-            modelBuilder.Entity("ProductService.Models.MarketRate", b =>
+            modelBuilder.Entity("ProductService.Models.VariantGemstone", b =>
                 {
-                    b.HasOne("ProductService.Models.MetalPurity", "MetalPurity")
-                        .WithMany()
-                        .HasForeignKey("MetalPurityId")
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GemstoneType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ProductVariantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Quality")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("WeightInRatti")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductVariantId");
+
+                    b.ToTable("VariantGemstones");
+                });
+
+            modelBuilder.Entity("ProductService.Models.WishlistItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("VariantId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_WishlistItems_UserId");
+
+                    b.HasIndex("VariantId");
+
+                    b.HasIndex("UserId", "ProductId", "VariantId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_WishlistItems_UserId_ProductId_VariantId");
+
+                    b.ToTable("WishlistItems");
+                });
+
+            modelBuilder.Entity("ProductService.Models.HallmarkCertificate", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductVariant", "Variant")
+                        .WithMany("HallmarkCertificates")
+                        .HasForeignKey("VariantId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.Navigation("MetalPurity");
+                    b.Navigation("Variant");
                 });
 
-            modelBuilder.Entity("ProductService.Models.RateHistory", b =>
+            modelBuilder.Entity("ProductService.Models.MarketRate", b =>
                 {
                     b.HasOne("ProductService.Models.MetalPurity", "MetalPurity")
                         .WithMany()
@@ -482,10 +860,32 @@ namespace ProductService.Migrations
                     b.Navigation("Category");
                 });
 
+            modelBuilder.Entity("ProductService.Models.ProductAnswer", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductQuestion", "Question")
+                        .WithMany("Answers")
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Question");
+                });
+
             modelBuilder.Entity("ProductService.Models.ProductImage", b =>
                 {
                     b.HasOne("ProductService.Models.Product", "Product")
                         .WithMany("Images")
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("ProductService.Models.ProductQuestion", b =>
+                {
+                    b.HasOne("ProductService.Models.Product", "Product")
+                        .WithMany()
                         .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -512,144 +912,15 @@ namespace ProductService.Migrations
                     b.Navigation("Product");
                 });
 
-            modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
+            modelBuilder.Entity("ProductService.Models.RateHistory", b =>
                 {
-                    b.HasOne("ProductService.Models.ProductVariant", "ProductVariant")
+                    b.HasOne("ProductService.Models.MetalPurity", "MetalPurity")
                         .WithMany()
-                        .HasForeignKey("ProductVariantId")
+                        .HasForeignKey("MetalPurityId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.Navigation("ProductVariant");
-                });
-
-            modelBuilder.Entity("ProductService.Models.VariantGemstone", b =>
-                {
-                    b.HasOne("ProductService.Models.ProductVariant", "ProductVariant")
-                        .WithMany()
-                        .HasForeignKey("ProductVariantId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("ProductVariant");
-                });
-
-            modelBuilder.Entity("ProductService.Models.StockMovementLog", b =>
-                {
-                    b.HasOne("ProductService.Models.ProductVariant", "Variant")
-                        .WithMany()
-                        .HasForeignKey("VariantId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Variant");
-                });
-
-            modelBuilder.Entity("ProductService.Models.Category", b =>
-                {
-                    b.Navigation("Products");
-                });
-
-            modelBuilder.Entity("ProductService.Models.Metal", b =>
-                {
-                    b.Navigation("Purities");
-                });
-
-            // ── MOD-16 ──────────────────────────────────────────────────────
-
-            modelBuilder.Entity("ProductService.Models.Review", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ProductId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("ReviewerName")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("Rating")
-                        .HasDefaultValue(5)
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Title")
-                        .HasColumnType("text");
-
-                    b.Property<string>("Body")
-                        .HasColumnType("text");
-
-                    b.Property<Guid?>("OrderId")
-                        .HasColumnType("uuid");
-
-                    b.Property<bool>("IsVerifiedPurchase")
-                        .HasDefaultValue(false)
-                        .HasColumnType("boolean");
-
-                    b.Property<int>("Status")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
-                    b.Property<string>("ModerationNote")
-                        .HasColumnType("text");
-
-                    b.Property<string>("ModeratedBy")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ModeratedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int>("HelpfulVotes")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
-                    b.Property<string>("MediaUrlsJson")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ProductId", "UserId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_Reviews_ProductId_UserId");
-
-                    b.HasIndex("Status")
-                        .HasDatabaseName("IX_Reviews_Status");
-
-                    b.ToTable("Reviews");
-                });
-
-            modelBuilder.Entity("ProductService.Models.ReviewHelpfulVote", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ReviewId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTime>("VotedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ReviewId", "UserId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_ReviewHelpfulVotes_ReviewId_UserId");
-
-                    b.ToTable("ReviewHelpfulVotes");
+                    b.Navigation("MetalPurity");
                 });
 
             modelBuilder.Entity("ProductService.Models.Review", b =>
@@ -674,149 +945,59 @@ namespace ProductService.Migrations
                     b.Navigation("Review");
                 });
 
-            modelBuilder.Entity("ProductService.Models.Product", b =>
+            modelBuilder.Entity("ProductService.Models.ReviewReply", b =>
                 {
-                    b.Navigation("Images");
+                    b.HasOne("ProductService.Models.Review", "Review")
+                        .WithOne("Reply")
+                        .HasForeignKey("ProductService.Models.ReviewReply", "ReviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
-                    b.Navigation("Variants");
-
-                    b.Navigation("Reviews");
+                    b.Navigation("Review");
                 });
 
-            modelBuilder.Entity("ProductService.Models.Review", b =>
+            modelBuilder.Entity("ProductService.Models.ReviewReport", b =>
                 {
-                    b.Navigation("HelpfulVoteRecords");
+                    b.HasOne("ProductService.Models.Review", "Review")
+                        .WithMany("Reports")
+                        .HasForeignKey("ReviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Review");
                 });
 
-            modelBuilder.Entity("ProductService.Models.ProductVariant", b =>
-                {
-                    b.Navigation("HallmarkCertificates");
-                });
-
-            // ── MOD-17 ──────────────────────────────────────────────────────
-
-            modelBuilder.Entity("ProductService.Models.WishlistItem", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ProductId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid?>("VariantId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("Note")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime>("AddedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UserId")
-                        .HasDatabaseName("IX_WishlistItems_UserId");
-
-                    b.HasIndex("UserId", "ProductId", "VariantId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_WishlistItems_UserId_ProductId_VariantId");
-
-                    b.ToTable("WishlistItems");
-                });
-
-            // ── MOD-20 ──────────────────────────────────────────────────────
-
-            modelBuilder.Entity("ProductService.Models.HallmarkCertificate", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("VariantId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("Huid")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)");
-
-                    b.Property<string>("Purity")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("Karat")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("AhcName")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("AhcRegistrationNumber")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime>("HallmarkedDate")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<decimal>("GrossWeightGrams")
-                        .HasPrecision(10, 4)
-                        .HasColumnType("numeric(10,4)");
-
-                    b.Property<string>("CertificateUrl")
-                        .HasColumnType("text");
-
-                    b.Property<string>("CertificateNumber")
-                        .HasColumnType("text");
-
-                    b.Property<int>("Status")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
-                    b.Property<string>("VerificationNote")
-                        .HasColumnType("text");
-
-                    b.Property<string>("VerifiedBy")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("VerifiedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("CreatedBy")
-                        .IsRequired()
-                        .HasDefaultValue("admin")
-                        .HasColumnType("text");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Huid")
-                        .IsUnique()
-                        .HasDatabaseName("IX_HallmarkCertificates_Huid");
-
-                    b.HasIndex("VariantId")
-                        .HasDatabaseName("IX_HallmarkCertificates_VariantId");
-
-                    b.ToTable("HallmarkCertificates");
-                });
-
-            modelBuilder.Entity("ProductService.Models.HallmarkCertificate", b =>
+            modelBuilder.Entity("ProductService.Models.StockMovementLog", b =>
                 {
                     b.HasOne("ProductService.Models.ProductVariant", "Variant")
-                        .WithMany("HallmarkCertificates")
+                        .WithMany()
                         .HasForeignKey("VariantId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
                     b.Navigation("Variant");
+                });
+
+            modelBuilder.Entity("ProductService.Models.VariantDiamond", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductVariant", "ProductVariant")
+                        .WithMany()
+                        .HasForeignKey("ProductVariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductVariant");
+                });
+
+            modelBuilder.Entity("ProductService.Models.VariantGemstone", b =>
+                {
+                    b.HasOne("ProductService.Models.ProductVariant", "ProductVariant")
+                        .WithMany()
+                        .HasForeignKey("ProductVariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ProductVariant");
                 });
 
             modelBuilder.Entity("ProductService.Models.WishlistItem", b =>
@@ -837,235 +1018,43 @@ namespace ProductService.Migrations
                     b.Navigation("Variant");
                 });
 
-            // MOD-25: ReviewReply
-            modelBuilder.Entity("ProductService.Models.ReviewReply", b =>
+            modelBuilder.Entity("ProductService.Models.Category", b =>
                 {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ReviewId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("Body")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("ReplierName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<string>("RepliedBy")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasDefaultValueSql("timezone('utc', now())")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasDefaultValueSql("timezone('utc', now())")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ReviewId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_ReviewReplies_ReviewId");
-
-                    b.ToTable("ReviewReplies");
+                    b.Navigation("Products");
                 });
 
-            // MOD-25: ReviewReport
-            modelBuilder.Entity("ProductService.Models.ReviewReport", b =>
+            modelBuilder.Entity("ProductService.Models.Metal", b =>
                 {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ReviewId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ReportedByUserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<int>("Reason")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Details")
-                        .HasColumnType("text");
-
-                    b.Property<bool>("Resolved")
-                        .HasDefaultValue(false)
-                        .HasColumnType("boolean");
-
-                    b.Property<string>("ResolvedBy")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("ResolvedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasDefaultValueSql("timezone('utc', now())")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ReviewId")
-                        .HasDatabaseName("IX_ReviewReports_ReviewId");
-
-                    b.HasIndex("ReviewId", "ReportedByUserId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_ReviewReports_ReviewId_UserId");
-
-                    b.ToTable("ReviewReports");
+                    b.Navigation("Purities");
                 });
 
-            // MOD-25: ProductQuestion
+            modelBuilder.Entity("ProductService.Models.Product", b =>
+                {
+                    b.Navigation("Images");
+
+                    b.Navigation("Reviews");
+
+                    b.Navigation("Variants");
+                });
+
             modelBuilder.Entity("ProductService.Models.ProductQuestion", b =>
                 {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ProductId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("AskedByUserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("AskerName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<string>("Body")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("Status")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasDefaultValueSql("timezone('utc', now())")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ProductId")
-                        .HasDatabaseName("IX_ProductQuestions_ProductId");
-
-                    b.HasIndex("Status")
-                        .HasDatabaseName("IX_ProductQuestions_Status");
-
-                    b.ToTable("ProductQuestions");
-                });
-
-            // MOD-25: ProductAnswer
-            modelBuilder.Entity("ProductService.Models.ProductAnswer", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("QuestionId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("AnsweredByUserId")
-                        .HasColumnType("uuid");
-
-                    b.Property<string>("AnswererName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<string>("Body")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<bool>("IsFromAdmin")
-                        .HasDefaultValue(false)
-                        .HasColumnType("boolean");
-
-                    b.Property<int>("HelpfulVotes")
-                        .HasDefaultValue(0)
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasDefaultValueSql("timezone('utc', now())")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasDefaultValueSql("timezone('utc', now())")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("QuestionId")
-                        .HasDatabaseName("IX_ProductAnswers_QuestionId");
-
-                    b.ToTable("ProductAnswers");
-                });
-
-            // MOD-25: ReviewReply navigation
-            modelBuilder.Entity("ProductService.Models.ReviewReply", b =>
-                {
-                    b.HasOne("ProductService.Models.Review", "Review")
-                        .WithOne("Reply")
-                        .HasForeignKey("ProductService.Models.ReviewReply", "ReviewId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Review");
-                });
-
-            // MOD-25: ReviewReport navigation
-            modelBuilder.Entity("ProductService.Models.ReviewReport", b =>
-                {
-                    b.HasOne("ProductService.Models.Review", "Review")
-                        .WithMany("Reports")
-                        .HasForeignKey("ReviewId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Review");
-                });
-
-            // MOD-25: ProductQuestion navigation
-            modelBuilder.Entity("ProductService.Models.ProductQuestion", b =>
-                {
-                    b.HasOne("ProductService.Models.Product", "Product")
-                        .WithMany()
-                        .HasForeignKey("ProductId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Product");
                     b.Navigation("Answers");
                 });
 
-            // MOD-25: ProductAnswer navigation
-            modelBuilder.Entity("ProductService.Models.ProductAnswer", b =>
+            modelBuilder.Entity("ProductService.Models.ProductVariant", b =>
                 {
-                    b.HasOne("ProductService.Models.ProductQuestion", "Question")
-                        .WithMany("Answers")
-                        .HasForeignKey("QuestionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Question");
+                    b.Navigation("HallmarkCertificates");
                 });
 
-            // MOD-25: Review navigation extensions
             modelBuilder.Entity("ProductService.Models.Review", b =>
                 {
+                    b.Navigation("HelpfulVoteRecords");
+
                     b.Navigation("Reply");
+
                     b.Navigation("Reports");
                 });
-
 #pragma warning restore 612, 618
         }
     }

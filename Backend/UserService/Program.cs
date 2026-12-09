@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.IdentityModel.Tokens;
@@ -330,7 +330,7 @@ app.MapGet("/api/site/experience", async (AuthDbContext db) =>
 app.MapPut("/api/admin/site/experience",
 async (UpdateExperienceRequest req, AuthDbContext db) =>
 {
-var allowed = new[] { "default", "festive", "occasion", "winter" };
+var allowed = new[] { "default", "festive", "occasion", "winter", "pujo", "akshaya", "baisakh", "monsoon" };
 
 if (!allowed.Contains(req.Mode))
 return Results.BadRequest("Invalid experience mode");

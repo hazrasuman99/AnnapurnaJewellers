@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import api from "../../utils/axios";
 import VariantForm, {
   ProductVariantInput,
 } from "../../components/admin/VariantForm";
@@ -36,8 +37,6 @@ interface ImageDraft {
   isPrimary: boolean;
 }
 
-const API_BASE = "http://localhost:5001";
-
 /* ---------- Component ---------- */
 
 export default function CreateProduct() {
@@ -71,27 +70,14 @@ export default function CreateProduct() {
   /* ---------- Fetch master data ---------- */
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/master/categories`)
-      .then((r) => r.json())
-      .then((data: Category[]) => setCategories(data));
-
-    fetch(`${API_BASE}/api/master/metals`)
-      .then((r) => r.json())
-      .then((data: Metal[]) => setMetals(data));
+    api.get<Category[]>("/master/categories").then((r) => setCategories(r.data));
+    api.get<Metal[]>("/master/metals").then((r) => setMetals(r.data));
   }, []);
 
   async function loadPurities(metalId: string) {
     if (puritiesByMetal[metalId]) return;
-
-    const res = await fetch(
-      `${API_BASE}/api/master/metals/${metalId}/purities`,
-    );
-    const data: Purity[] = await res.json();
-
-    setPuritiesByMetal((prev) => ({
-      ...prev,
-      [metalId]: data,
-    }));
+    const { data } = await api.get<Purity[]>(`/master/metals/${metalId}/purities`);
+    setPuritiesByMetal((prev) => ({ ...prev, [metalId]: data }));
   }
 
   /* ---------- Guards ---------- */
@@ -199,12 +185,6 @@ export default function CreateProduct() {
     try {
       setSubmitting(true);
 
-      const token = localStorage.getItem("token");
-      if (!token) {
-        setError("Admin not logged in");
-        return;
-      }
-
       const formData = new FormData();
       formData.append("product", JSON.stringify(product));
       formData.append("variants", JSON.stringify(variants));
@@ -213,13 +193,9 @@ export default function CreateProduct() {
         formData.append("isPrimary", String(img.isPrimary));
       });
 
-      const res = await fetch(`${API_BASE}/api/admin/products`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
+      await api.post("/admin/products", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
       });
-
-      if (!res.ok) throw new Error(await res.text());
 
       setSuccess("✅ Product created successfully");
       setProduct({ name: "", description: "", categoryId: "" });

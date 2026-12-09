@@ -90,7 +90,7 @@ export default function ProductGallery({ products }: ProductGalleryProps) {
   }
 
   const heroProducts = products.slice(0, 3);
-  const restProducts = products.slice(4);
+  const restProducts = products.slice(3); // was slice(4) — index 3 was silently dropped
 
   return (
     <section className="max-w-7xl mx-auto px-4 py-20 space-y-28">
@@ -118,7 +118,7 @@ export default function ProductGallery({ products }: ProductGalleryProps) {
 
       {/* MAIN GRID */}
       <div className="mt-40">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-x-10 gap-y-28">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-8 md:gap-x-10 md:gap-y-28">
           {restProducts.map((product, index) => {
             const isOffset = index % 4 === 1 || index % 4 === 3;
 

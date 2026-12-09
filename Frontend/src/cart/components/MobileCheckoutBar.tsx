@@ -1,35 +1,33 @@
 import { Link } from "react-router-dom";
-import { CartItem } from "../types/cart";
+import type { CartItem } from "../types/cart";
+import { summariseCartGst } from "../utils/gst";
+import { PriceTag, StickyActionBar } from "../../components/ui";
 
-const MobileCheckoutBar = ({ items }: { items: CartItem[] }) => {
+interface Props {
+  items: CartItem[];
+  coupon?: { code: string; discountAmount: number } | null;
+}
+
+/** Phone-only bar above the tabs: GST-inclusive total (after coupon) and Checkout. */
+const MobileCheckoutBar = ({ items, coupon }: Props) => {
   if (items.length === 0) return null;
-
-  const total = items.reduce(
-    (sum, item) => sum + item.price * item.quantity,
-    0,
-  );
+  const total = summariseCartGst(items).subtotalInclGst - (coupon?.discountAmount ?? 0);
+  const count = items.reduce((n, i) => n + i.quantity, 0);
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 bg-white px-4 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] md:hidden">
-      <div className="flex items-center justify-between">
-        {/* Total */}
-        <div>
-          <p className="text-xs text-gray-500">Total</p>
-          <p className="text-base font-semibold text-gray-900">
-            ₹{total.toLocaleString("en-IN")}
-          </p>
-          <p className="text-[11px] text-gray-500">Inclusive of taxes</p>
-        </div>
-
-        {/* CTA */}
-        <Link
-          to="/checkout"
-          className="rounded-md bg-gray-900 px-6 py-3 text-sm font-medium text-white hover:bg-gray-800"
-        >
-          Checkout
-        </Link>
+    <StickyActionBar aboveTabs>
+      <div>
+        <p className="text-xs text-ink-muted">{count} item{count !== 1 ? "s" : ""}{coupon ? ` · ${coupon.code} applied` : ""}</p>
+        <PriceTag amount={total} inclGst />
       </div>
-    </div>
+      <Link
+        to="/checkout"
+        state={{ coupon }}
+        className="ml-auto no-underline inline-flex items-center min-h-tap rounded-control bg-accent px-6 text-sm font-semibold text-on-accent"
+      >
+        Checkout
+      </Link>
+    </StickyActionBar>
   );
 };
 

@@ -1,4 +1,4 @@
-﻿namespace OrderService.Invoice.InvoiceModels
+namespace OrderService.Invoice.InvoiceModels
 {
     public class InvoiceData
     {
@@ -19,8 +19,10 @@
         public string BuyerPhone { get; set; } = "";
 
         public decimal SubTotal { get; set; }
-        public decimal CgstAmount { get; set; }
-        public decimal SgstAmount { get; set; }
+        // PRD FR-13-05: 3% on metal+wastage (1.5% + 1.5%), 5% on making (2.5% + 2.5%)
+        public decimal GstMetal { get; set; }
+        public decimal GstMaking { get; set; }
+        public bool IsInterState { get; set; }
         public decimal TotalAmount { get; set; }
 
         public string AmountInWords { get; set; } = "";

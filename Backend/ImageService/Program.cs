@@ -1,4 +1,4 @@
-﻿using ImageService.IService;
+using ImageService.IService;
 using ImageService.Service;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,6 +14,14 @@ app.UseSwagger();
 app.UseSwaggerUI();
 
 app.UseStaticFiles();
+
+// Serve uploaded images from the images/ folder at /images/{file}
+Directory.CreateDirectory(LocalImageStorage.ImageRoot);
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(LocalImageStorage.ImageRoot),
+    RequestPath  = "/images"
+});
 
 app.MapPost("/api/images", async (
     IFormFile file,

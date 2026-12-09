@@ -25,6 +25,8 @@ export const validatePrice = async (payload: {
 
 export const placeOrder = async (payload: {
   shippingAddressId: string;
+  billingAddressId?: string;
+  paymentMethod?: string;
   items: { productId: string; quantity: number; clientUnitPrice: number }[];
 }) => {
   try {

@@ -1,3 +1,5 @@
+import { STORE } from "../config";
+
 const SupportSection = () => {
   return (
     <section className="bg-[color:var(--bg-secondary)] py-20">
@@ -95,7 +97,7 @@ const SupportSection = () => {
               Write to us anytime — we’ll respond thoughtfully.
             </p>
             <a
-              href="mailto:contact@annapurnajewellers.com"
+              href={`mailto:${STORE.email}`}
               className="
                 relative inline-block
                 text-[color:var(--accent)]

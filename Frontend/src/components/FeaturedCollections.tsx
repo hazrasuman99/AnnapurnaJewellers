@@ -1,7 +1,10 @@
+import { Link } from "react-router-dom";
+
 type CollectionItem = {
   title: string;
   subtitle: string;
   image: string;
+  search: string; // query param for /products?search=...
 };
 
 const collections: CollectionItem[] = [
@@ -9,21 +12,25 @@ const collections: CollectionItem[] = [
     title: "Gold Rings",
     subtitle: "Symbols of love & commitment",
     image: "/collections/rings.jpg",
+    search: "rings",
   },
   {
     title: "Bridal Jewellery",
     subtitle: "Crafted for your big day",
     image: "/collections/bridal.jpg",
+    search: "bridal",
   },
   {
     title: "Silver Ornaments",
     subtitle: "Elegant everyday classics",
     image: "/collections/silver.jpg",
+    search: "silver",
   },
   {
     title: "Daily Wear",
     subtitle: "Graceful designs for every day",
     image: "/collections/dailywear.jpg",
+    search: "daily wear",
   },
 ];
 
@@ -45,8 +52,9 @@ const FeaturedCollections = () => {
         {/* Collection Grid */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
           {collections.map((item, index) => (
-            <div
+            <Link
               key={index}
+              to={`/products?search=${encodeURIComponent(item.search)}`}
               className="
                 relative group cursor-pointer
                 rounded-2xl overflow-hidden
@@ -72,7 +80,7 @@ const FeaturedCollections = () => {
                   Explore →
                 </span>
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       </div>

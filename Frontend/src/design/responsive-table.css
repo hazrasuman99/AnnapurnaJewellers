@@ -1,0 +1,42 @@
+/* Admin tables → labelled cards on phones (see admin/layout/useResponsiveTables.ts). */
+@media (max-width: 767px) {
+  .admin-main table.rt { min-width: 0 !important; width: 100% !important; border: 0 !important; }
+  .admin-main table.rt thead { display: none; }
+  .admin-main table.rt,
+  .admin-main table.rt tbody,
+  .admin-main table.rt tr,
+  .admin-main table.rt td { display: block; }
+  .admin-main table.rt tr {
+    background: var(--card-bg);
+    border: 1px solid var(--border-soft) !important;
+    border-radius: var(--radius-lg);
+    padding: 6px 12px;
+    margin-bottom: 10px;
+  }
+  .admin-main table.rt td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0 !important;
+    border: 0 !important;
+    text-align: right;
+    min-height: 36px;
+    white-space: normal !important;
+    word-break: break-word;
+  }
+  .admin-main table.rt td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+  .admin-main table.rt td:empty { display: none; }
+  .admin-main table.rt td[data-label=""]::before { content: none; }
+  .admin-main table.rt td[data-label=""] { justify-content: flex-end; }
+  /* scroll wrappers are no longer needed once rows are cards */
+  .admin-main .overflow-x-auto:has(> table.rt) { overflow-x: visible; }
+}

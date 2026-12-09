@@ -1,8 +1,7 @@
 import api from "../../utils/axios";
 import { Order } from "../types/order";
-import { Address } from "../types/address";
+import { Address, AddressInput } from "../types/address";
 import { FamilyProfile } from "../types/familyProfile";
-import { Payment } from "../types/payment";
 
 // -------- Orders --------
 
@@ -11,10 +10,8 @@ export const getOrders = async (): Promise<Order[]> => {
   return res.data;
 };
 
-// -------- Payments --------
-// ⚠️ TEMP: until PaymentService is JWT-based
-export const getPaymentsByUser = async (): Promise<Payment[]> => {
-  const res = await api.get<Payment[]>("/payments");
+export const getOrderById = async (orderId: string): Promise<Order> => {
+  const res = await api.get<Order>(`/orders/${orderId}`);
   return res.data;
 };
 
@@ -25,7 +22,25 @@ export const getAddresses = async (): Promise<Address[]> => {
   return res.data;
 };
 
+export const addAddress = async (input: AddressInput): Promise<Address> => {
+  const res = await api.post<Address>("/account/addresses", input);
+  return res.data;
+};
+
+export const updateAddress = async (
+  id: string,
+  input: AddressInput
+): Promise<Address> => {
+  const res = await api.put<Address>(`/account/addresses/${id}`, input);
+  return res.data;
+};
+
+export const deleteAddress = async (id: string): Promise<void> => {
+  await api.delete(`/account/addresses/${id}`);
+};
+
 // -------- Family Profiles --------
+
 export const getFamilyProfiles = async (): Promise<FamilyProfile[]> => {
   const res = await api.get<FamilyProfile[]>("/account/family");
   return res.data;

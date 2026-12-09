@@ -35,7 +35,7 @@ export default function CollectionIntro() {
           className="text-3xl md:text-5xl font-serif font-medium leading-tight mb-8"
           style={{ color: "var(--text-primary)" }}
         >
-          Jewellery crafted for moments
+          Jewellery crafted for moments{" "}
           <br className="hidden sm:block" />
           that stay with you
         </h1>
@@ -60,6 +60,22 @@ export default function CollectionIntro() {
 
           <span className="copy-occasion">
             Made for love stories, milestones, and once-in-a-lifetime moments.
+          </span>
+
+          <span className="copy-pujo">
+            Laal-paar elegance for Pujo — jewellery to shine from Shashthi to Dashami.
+          </span>
+
+          <span className="copy-akshaya">
+            The most auspicious day to bring gold home — prosperity that never fades.
+          </span>
+
+          <span className="copy-baisakh">
+            Shubho Noborsho! Begin the new year with something golden.
+          </span>
+
+          <span className="copy-monsoon">
+            Fresh as the first rain — emeralds, pearls, and gold that glows on grey days.
           </span>
         </p>
       </div>

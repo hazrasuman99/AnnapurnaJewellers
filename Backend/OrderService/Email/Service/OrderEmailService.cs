@@ -302,6 +302,17 @@ public class OrderEmailService : IOrderEmailService
             </tr>
             """));
 
+        // PRD FR-13-05: show the 3% / 5% GST split, never a flat 3%
+        var gst = OrderGstBreakdown.From(order);
+        var makingRow = gst.GstMaking > 0
+            ? $"""
+              <tr style="font-size:13px;color:#666;">
+                <td colspan="2" style="padding:6px 12px;text-align:right;">GST @ 5% (Making Charges)</td>
+                <td style="padding:6px 12px;text-align:right;">{Fmt(gst.GstMaking)}</td>
+              </tr>
+              """
+            : "";
+
         return $"""
             <table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:14px;">
               <thead>
@@ -318,9 +329,10 @@ public class OrderEmailService : IOrderEmailService
                   <td style="padding:6px 12px;text-align:right;">{Fmt(order.SubTotal)}</td>
                 </tr>
                 <tr style="font-size:13px;color:#666;">
-                  <td colspan="2" style="padding:6px 12px;text-align:right;">GST (3%)</td>
-                  <td style="padding:6px 12px;text-align:right;">{Fmt(order.TaxAmount)}</td>
+                  <td colspan="2" style="padding:6px 12px;text-align:right;">GST @ 3% (Metal + Wastage)</td>
+                  <td style="padding:6px 12px;text-align:right;">{Fmt(gst.GstMetal)}</td>
                 </tr>
+                {makingRow}
                 <tr style="font-weight:bold;font-size:15px;">
                   <td colspan="2" style="padding:10px 12px;text-align:right;border-top:2px solid {BRAND_COLOUR};">Total</td>
                   <td style="padding:10px 12px;text-align:right;border-top:2px solid {BRAND_COLOUR};">{Fmt(order.TotalAmount)}</td>

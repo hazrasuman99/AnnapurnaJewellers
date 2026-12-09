@@ -1,21 +1,28 @@
+import { useModalDismiss } from "../hooks/useModalDismiss";
+import { CallUsSection } from "./CallUs";
+import CloseButton from "./ui/CloseButton";
+import { STORE } from "../config";
+
 interface ContactModalProps {
   open: boolean;
   onClose: () => void;
 }
 
 export default function ContactModal({ open, onClose }: ContactModalProps) {
+  const onBackdropClick = useModalDismiss(open, onClose);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      onClick={onBackdropClick}
+      role="dialog"
+      aria-modal="true"
+    >
       <div className="bg-white w-full max-w-lg rounded-xl shadow-xl relative p-6">
         {/* Close */}
-        <button
-          onClick={onClose}
-          className="absolute top-3 right-4 text-gray-500 text-xl"
-        >
-          ×
-        </button>
+        <CloseButton onClick={onClose} />
 
         {/* Title */}
         <h2 className="text-2xl font-semibold text-yellow-700 mb-2">
@@ -30,11 +37,7 @@ export default function ContactModal({ open, onClose }: ContactModalProps) {
 
         {/* Call */}
         <div className="mb-5">
-          <h3 className="font-medium mb-1">Prefer to talk to us?</h3>
-          <p className="text-gray-700">
-            📞 <span className="font-semibold">+91 9XXXXXXXXX</span>
-          </p>
-          <p className="text-sm text-gray-500">Mon–Sat · 10:00 AM – 7:00 PM</p>
+          <CallUsSection />
         </div>
 
         {/* Email */}
@@ -42,9 +45,9 @@ export default function ContactModal({ open, onClose }: ContactModalProps) {
           <h3 className="font-medium mb-1">Want to write to us?</h3>
           <p className="text-gray-700">
             ✉️{" "}
-            <span className="font-semibold">
-              support@annapurnajewellers.com
-            </span>
+            <a href={`mailto:${STORE.email}`} className="font-semibold">
+              {STORE.email}
+            </a>
           </p>
           <p className="text-sm text-gray-500">
             We usually respond within 24 hours.

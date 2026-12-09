@@ -1,48 +1,40 @@
-type PopularProduct = {
-  id: number;
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import api from "../utils/axios";
+
+type CatalogueItem = {
+  productId: string;
   name: string;
-  image: string;
-  tag?: string;
+  primaryImageUrl: string;
+  startingPrice: number;
+  category: string;
 };
 
-const popularProducts: PopularProduct[] = [
-  {
-    id: 1,
-    name: "Classic Gold Ring",
-    image: "/products/rings.jpg",
-    tag: "Most Loved",
-  },
-  {
-    id: 2,
-    name: "Bridal Necklace Set",
-    image: "/products/bridal.jpg",
-    tag: "Bridal Favourite",
-  },
-  {
-    id: 3,
-    name: "Elegant Silver Anklet",
-    image: "/products/silver.jpg",
-  },
-  {
-    id: 4,
-    name: "Daily Wear Gold Chain",
-    image: "/products/chain.jpg",
-    tag: "Trending",
-  },
-  {
-    id: 5,
-    name: "Minimal Gold Earrings",
-    image: "/products/dailywear.jpg",
-  },
-  {
-    id: 6,
-    name: "Traditional Bangles",
-    image: "/products/bangle.jpg",
-    tag: "Customer Pick",
-  },
-];
+const TAGS: Record<number, string> = {
+  0: "Most Loved",
+  1: "Bridal Favourite",
+  3: "Trending",
+  5: "Customer Pick",
+};
 
 const PopularProducts = () => {
+  const [products, setProducts] = useState<CatalogueItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api
+      .get<{ items: CatalogueItem[]; total: number }>("/catalogue", {
+        params: { pageSize: 6, sortBy: "newest" },
+      })
+      .then((res) => {
+        // API may return { items, total } or a plain array
+        const data = res.data;
+        setProducts(Array.isArray(data) ? data.slice(0, 6) : (data.items ?? []).slice(0, 6));
+      })
+      .catch(() => setProducts([]))
+      .finally(() => setLoading(false));
+  }, []);
+
   return (
     <section className="bg-[color:var(--bg-primary)] py-20">
       <div className="max-w-7xl mx-auto px-6">
@@ -56,63 +48,99 @@ const PopularProducts = () => {
           </p>
         </div>
 
+        {/* Loading skeletons */}
+        {loading && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-8">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="bg-[color:var(--bg-secondary)] rounded-2xl overflow-hidden animate-pulse"
+              >
+                <div className="w-full h-72 bg-gray-200" />
+                <div className="p-5 text-center space-y-2">
+                  <div className="h-4 bg-gray-200 rounded w-3/4 mx-auto" />
+                  <div className="h-3 bg-gray-200 rounded w-1/2 mx-auto" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Products Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-8">
-          {popularProducts.map((product) => (
-            <div
-              key={product.id}
-              className="
-                group relative
-                bg-[color:var(--bg-secondary)]
-                rounded-2xl overflow-hidden
-                cursor-pointer
-                transition-all duration-500
-                hover:shadow-xl
-              "
-            >
-              {/* Tag */}
-              {product.tag && (
-                <span className="absolute top-4 left-4 z-10 bg-[color:var(--accent)] text-white text-xs font-semibold px-3 py-1 rounded-full shadow">
-                  {product.tag}
-                </span>
-              )}
+        {!loading && products.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-8">
+            {products.map((product, index) => (
+              <Link
+                key={product.productId}
+                to={`/products/${product.productId}`}
+                className="
+                  group relative
+                  bg-[color:var(--bg-secondary)]
+                  rounded-2xl overflow-hidden
+                  cursor-pointer
+                  transition-all duration-500
+                  hover:shadow-xl
+                "
+              >
+                {/* Tag */}
+                {TAGS[index] && (
+                  <span className="absolute top-4 left-4 z-10 bg-[color:var(--accent)] text-white text-xs font-semibold px-3 py-1 rounded-full shadow">
+                    {TAGS[index]}
+                  </span>
+                )}
 
-              {/* Image */}
-              <div className="overflow-hidden">
-                <img
-                  src={product.image}
-                  alt={product.name}
-                  className="w-full h-72 object-cover transition-transform duration-[3000ms] group-hover:scale-110"
-                />
-              </div>
+                {/* Image */}
+                <div className="overflow-hidden">
+                  <img
+                    src={product.primaryImageUrl}
+                    alt={product.name}
+                    className="w-full h-72 object-cover transition-transform duration-[3000ms] group-hover:scale-110"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = "/placeholder-jewellery.jpg";
+                    }}
+                  />
+                </div>
 
-              {/* Info */}
-              <div className="p-5 text-center">
-                <h3 className="font-semibold text-gray-800 mb-2">
-                  {product.name}
-                </h3>
+                {/* Info */}
+                <div className="p-5 text-center">
+                  <h3 className="font-semibold text-gray-800 mb-1">
+                    {product.name}
+                  </h3>
+                  {product.startingPrice > 0 && (
+                    <p className="text-sm text-gray-500 mb-2">
+                      From ₹{product.startingPrice.toLocaleString("en-IN")}
+                    </p>
+                  )}
+                  <span
+                    className="
+                      relative inline-block
+                      text-sm text-[color:var(--accent)]
+                      after:absolute after:left-0 after:-bottom-1
+                      after:h-[1px] after:w-0
+                      after:bg-[color:var(--accent)]
+                      after:transition-all after:duration-300
+                      group-hover:after:w-full
+                    "
+                  >
+                    View Details →
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
 
-                <span
-                  className="
-                    relative inline-block
-                    text-sm text-[color:var(--accent)]
-                    after:absolute after:left-0 after:-bottom-1
-                    after:h-[1px] after:w-0
-                    after:bg-[color:var(--accent)]
-                    after:transition-all after:duration-300
-                    group-hover:after:w-full
-                  "
-                >
-                  View Details →
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
+        {/* Empty state fallback */}
+        {!loading && products.length === 0 && (
+          <p className="text-center text-gray-500 py-12">
+            Check back soon for our latest pieces.
+          </p>
+        )}
 
         {/* CTA */}
         <div className="text-center mt-14">
-          <button
+          <Link
+            to="/products"
             className="
               px-8 py-3 rounded-full
               border border-[color:var(--accent)]
@@ -124,7 +152,7 @@ const PopularProducts = () => {
             "
           >
             View All Products
-          </button>
+          </Link>
         </div>
       </div>
     </section>

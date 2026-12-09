@@ -21,7 +21,7 @@ export default function ProductHero({
   );
 
   return (
-    <div className="grid md:grid-cols-2 gap-14 items-start">
+    <div className="grid md:grid-cols-2 gap-6 md:gap-14 items-start">
       {/* Image gallery */}
       <ImageGallery images={product.images} alt={product.name} />
 

@@ -6,9 +6,12 @@ import {
   ReactNode,
 } from "react";
 
-/* ---------------- TYPES ---------------- */
+import { EXPERIENCE_MODES, DEFAULT_EXPERIENCE, type ExperienceMode } from "../design/themes";
+import { getSiteExperience } from "../api/site";
 
-export type ExperienceMode = "default" | "festive" | "occasion" | "winter";
+// Re-exported so existing imports keep working; the list lives in design/themes.ts.
+export { EXPERIENCE_MODES };
+export type { ExperienceMode };
 
 interface ExperienceContextType {
   mode: ExperienceMode;
@@ -19,30 +22,18 @@ interface ExperienceContextType {
 const ExperienceContext = createContext<ExperienceContextType | undefined>(
   undefined,
 );
-const API_BASE = "http://localhost:5002";
 /* ---------------- PROVIDER ---------------- */
 
 export function ExperienceProvider({ children }: { children: ReactNode }) {
-  const [mode, setMode] = useState<ExperienceMode>("default");
+  const [mode, setMode] = useState<ExperienceMode>(DEFAULT_EXPERIENCE);
 
   /* ---------------- FETCH FROM BACKEND (READ-ONLY) ---------------- */
   useEffect(() => {
     let cancelled = false;
 
-    fetch(`${API_BASE}/api/site/experience`)
-      .then((res) => {
-        if (!res.ok) throw new Error("Failed to load experience");
-        return res.json();
-      })
-      .then((data) => {
-        if (!cancelled && data?.mode) {
-          setMode(data.mode as ExperienceMode);
-        }
-      })
-      .catch((err) => {
-        console.warn("Experience mode fallback → default", err);
-        if (!cancelled) setMode("default");
-      });
+    getSiteExperience().then((m) => {
+      if (!cancelled) setMode(m);
+    });
 
     return () => {
       cancelled = true;
@@ -52,6 +43,16 @@ export function ExperienceProvider({ children }: { children: ReactNode }) {
   /* ---------------- APPLY TO <html> ---------------- */
   useEffect(() => {
     document.documentElement.setAttribute("data-experience", mode);
+
+    // Phone browser bar / installed-app status bar follows the theme
+    const color = EXPERIENCE_MODES.find((m) => m.value === mode)?.themeColor;
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "theme-color";
+      document.head.appendChild(meta);
+    }
+    if (color) meta.content = color;
   }, [mode]);
 
   return (

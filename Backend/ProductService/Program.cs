@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -451,6 +451,70 @@ app.MapGet("/api/public/rates", async (MarketRateService marketRateService) =>
 
 // GET /api/products/{productId}/price-breakdown — per-variant price breakdown
 // PRD MOD-13 FR-13-06: show itemised breakdown on product detail page
+// GET /api/products/{id}/recommendations — "You may also like" on the product page.
+// Ranks other shop-visible products: same category first, then closest starting price.
+app.MapGet("/api/products/{productId:guid}/recommendations", async (
+    Guid productId,
+    ProductDbContext db,
+    int limit = 8
+) =>
+{
+    limit = Math.Clamp(limit, 1, 20);
+
+    var current = await db.Products
+        .Where(p => p.Id == productId)
+        .Select(p => new
+        {
+            p.CategoryId,
+            Price = p.Variants.OrderBy(v => v.FinalPrice).Select(v => v.FinalPrice).FirstOrDefault()
+        })
+        .FirstOrDefaultAsync();
+    if (current == null)
+        return Results.NotFound();
+
+    var visibleStatusInts = ProductStatusService.ShopVisibleStatuses
+        .Select(s => (int)s).ToList();
+
+    var candidates = await db.Products
+        .Where(p => p.Id != productId
+                 && visibleStatusInts.Contains((int)p.Status)
+                 && p.Variants.Any())
+        .Select(p => new
+        {
+            p.Id,
+            p.Name,
+            p.CategoryId,
+            CategoryName = p.Category.Name,
+            PrimaryImageUrl = p.Images
+                .Where(i => i.IsPrimary)
+                .Select(i => i.ImageUrl)
+                .FirstOrDefault() ?? "",
+            StartingPrice = p.Variants
+                .OrderBy(v => v.FinalPrice)
+                .Select(v => v.FinalPrice)
+                .First(),
+            p.Status
+        })
+        .ToListAsync();
+
+    var ranked = candidates
+        .OrderBy(c => c.CategoryId == current.CategoryId ? 0 : 1)
+        .ThenBy(c => Math.Abs(c.StartingPrice - current.Price))
+        .Take(limit)
+        .Select(p => new ProductListItemDto
+        {
+            ProductId       = p.Id,
+            Name            = p.Name,
+            Category        = p.CategoryName,
+            PrimaryImageUrl = p.PrimaryImageUrl,
+            StartingPrice   = p.StartingPrice,
+            Status          = ProductStatusService.ToApiString(p.Status),
+            StatusBadge     = ProductStatusService.GetBadge(p.Status) ?? ""
+        });
+
+    return Results.Ok(ranked);
+});
+
 app.MapGet("/api/products/{productId:guid}/price-breakdown", async (
     Guid productId,
     Guid? variantId,

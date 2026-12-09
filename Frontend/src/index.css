@@ -1,0 +1,110 @@
+@import "./design/tokens.css";
+@import "./design/themes.css";
+@import "./design/responsive-table.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ======================================================
+   GLOBAL BEHAVIOR
+   ====================================================== */
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+/* Ensure decorative pseudo-elements behave correctly */
+section {
+  position: relative;
+}
+
+
+/* ======================================================
+   BRAND / HERO OVERLAY (DEFAULT)
+   ====================================================== */
+
+.brand-overlay {
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.65),
+    rgba(255, 255, 255, 0.88)
+  );
+}
+
+/* ======================================================
+   MICRO-ANIMATION HELPERS (GRACE ONLY)
+   ====================================================== */
+
+button {
+  transition: box-shadow 0.3s ease, background-color 0.3s ease;
+}
+
+button:hover {
+  box-shadow: 0 0 16px var(--accent-soft);
+}
+
+/* Underline slide — controlled */
+a:not(.no-underline) {
+  position: relative;
+  text-decoration: none;
+}
+
+a:not(.no-underline)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 0;
+  height: 1.5px;
+  background-color: var(--accent);
+  transition: width 0.3s ease;
+}
+
+a:not(.no-underline):hover::after {
+  width: 100%;
+}
+
+/* Images – slow depth */
+img,
+.image-depth {
+  transition: transform 3s ease;
+}
+
+.group:hover img,
+.group:hover .image-depth {
+  transform: scale(1.06);
+}
+
+/* Cards – gentle elevation */
+.card {
+  background: var(--card-bg);
+  transition: box-shadow 0.3s ease, transform 0.3s ease;
+}
+
+.group:hover .card {
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.12);
+  transform: translateY(-4px);
+}
+
+/* ======================================================
+   PAGE LOAD FADE (ONCE)
+   ====================================================== */
+
+@keyframes fadeInSoft {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fadeIn {
+  animation: fadeInSoft 0.8s ease-out both;
+}

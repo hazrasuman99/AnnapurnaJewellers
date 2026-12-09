@@ -1,4 +1,4 @@
-﻿using QuestPDF.Fluent;
+using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using OrderService.Invoice.InvoiceModels;
@@ -185,8 +185,25 @@ public class GstInvoiceTemplate : IDocument
                     c.Item().PaddingTop(4);
 
                     TotalRow("Sub-Total",   _data.SubTotal);
-                    TotalRow("CGST @ 1.5%", _data.CgstAmount);
-                    TotalRow("SGST @ 1.5%", _data.SgstAmount);
+                    // PRD FR-13-05: GST split by component, never a flat 3%
+                    if (_data.IsInterState)
+                    {
+                        TotalRow("IGST @ 3% (Metal + Wastage)", _data.GstMetal);
+                        if (_data.GstMaking > 0)
+                            TotalRow("IGST @ 5% (Making Charges)", _data.GstMaking);
+                    }
+                    else
+                    {
+                        var cgstMetal  = Math.Round(_data.GstMetal / 2, 2);
+                        var cgstMaking = Math.Round(_data.GstMaking / 2, 2);
+                        TotalRow("CGST @ 1.5% (Metal + Wastage)", cgstMetal);
+                        TotalRow("SGST @ 1.5% (Metal + Wastage)", _data.GstMetal - cgstMetal);
+                        if (_data.GstMaking > 0)
+                        {
+                            TotalRow("CGST @ 2.5% (Making Charges)", cgstMaking);
+                            TotalRow("SGST @ 2.5% (Making Charges)", _data.GstMaking - cgstMaking);
+                        }
+                    }
 
                     c.Item().PaddingTop(4).LineHorizontal(2).LineColor(AccentHex);
                     c.Item().PaddingTop(4);

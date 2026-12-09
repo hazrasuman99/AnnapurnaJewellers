@@ -1,9 +1,10 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using OrderService.Data;
 using OrderService.Invoice.InvoiceModels;
 using OrderService.Invoice.InvoiceTemplates;
 using OrderService.Invoice.IService;
 using OrderService.Invoice.Utils;
+using OrderService.Models;
 using QuestPDF.Fluent;
 
 namespace OrderService.Invoice.Service;
@@ -29,8 +30,10 @@ public class InvoiceService : IInvoiceService
         if (order == null)
             throw new InvalidOperationException("Order not found");
 
-        var cgst = Math.Round(order.TaxAmount / 2, 2);
-        var sgst = order.TaxAmount - cgst;
+        var gst = OrderGstBreakdown.From(order);
+        const string StoreState = "West Bengal";
+        var isInterState = !string.IsNullOrWhiteSpace(order.BillingAddress?.State)
+            && !string.Equals(order.BillingAddress.State.Trim(), StoreState, StringComparison.OrdinalIgnoreCase);
 
         var qrPayload =
             $"GSTIN=19ABCDE1234F1Z5;" +
@@ -72,8 +75,9 @@ public class InvoiceService : IInvoiceService
             BuyerPhone   = order.ShippingAddress?.RecipientPhone ?? "",
 
             SubTotal    = order.SubTotal,
-            CgstAmount  = cgst,
-            SgstAmount  = sgst,
+            GstMetal     = gst.GstMetal,
+            GstMaking    = gst.GstMaking,
+            IsInterState = isInterState,
             TotalAmount = order.TotalAmount,
 
             AmountInWords = IndianCurrencyConverter.ToWords(order.TotalAmount),

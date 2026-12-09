@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.IdentityModel.Tokens;
@@ -127,24 +127,88 @@ app.UseAuthorization();
 /* ----------------------------------------------------------
    GET: Admin Orders List
 ---------------------------------------------------------- */
-app.MapGet("/api/admin/orders", async (OrderDbContext db) =>
+app.MapGet("/api/admin/orders", async (
+    OrderDbContext db,
+    string? search, string? status, string? paymentMethod, int? page, int? pageSize) =>
 {
-    var orders = await db.Orders
-    .OrderByDescending(o => o.CreatedAt)
-    .Select(o => new
+    // Legacy callers (dashboard) send no page: plain list, newest first.
+    if (page is null)
     {
-        orderId = o.Id,
+        var all = await db.Orders
+            .OrderByDescending(o => o.CreatedAt)
+            .Select(o => new
+            {
+                orderId = o.Id,
+                orderNumber = o.OrderNumber,
+                userId = o.UserId,
+                totalAmount = o.TotalAmount,
+                status = o.Status.ToString(),
+                createdAt = o.CreatedAt,
+                isExchangeOrder = o.IsExchangeOrder
+            })
+            .ToListAsync();
+        return Results.Ok(all);
+    }
+
+    // Admin order list: filters + paging → { items, total }
+    var q = db.Orders.AsQueryable();
+
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        var s = search.Trim().ToLower();
+        q = q.Where(o => o.OrderNumber.ToLower().Contains(s)
+                      || o.CustomerName.ToLower().Contains(s)
+                      || o.CustomerEmail.ToLower().Contains(s)
+                      || o.ShippingAddress.RecipientPhone.Contains(s));
+    }
+
+    if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<OrderStatus>(status, true, out var st))
+        q = q.Where(o => o.Status == st);
+
+    // No payment-method column: COD orders start in PendingCODConfirmation, visible in status/history.
+    var codIds = db.OrderStatusHistories
+        .Where(h => h.FromStatus == OrderStatus.PendingCODConfirmation || h.ToStatus == OrderStatus.PendingCODConfirmation)
+        .Select(h => h.OrderId);
+    if (string.Equals(paymentMethod, "COD", StringComparison.OrdinalIgnoreCase))
+        q = q.Where(o => o.Status == OrderStatus.PendingCODConfirmation || codIds.Contains(o.Id));
+    else if (!string.IsNullOrWhiteSpace(paymentMethod))
+        q = q.Where(o => o.Status != OrderStatus.PendingCODConfirmation && !codIds.Contains(o.Id));
+
+    var size = Math.Clamp(pageSize ?? 25, 1, 100);
+    var pg = Math.Max(page.Value, 1);
+    var total = await q.CountAsync();
+
+    var rows = await q
+        .OrderByDescending(o => o.CreatedAt)
+        .Skip((pg - 1) * size).Take(size)
+        .Select(o => new
+        {
+            o.Id, o.OrderNumber, o.CustomerName, o.Status, o.TotalAmount, o.CreatedAt,
+            Phone = o.ShippingAddress.RecipientPhone,
+            IsCod = o.Status == OrderStatus.PendingCODConfirmation || codIds.Contains(o.Id),
+            ItemCount = o.Items.Sum(i => (int?)i.Quantity) ?? 0,
+            Shipment = db.Shipments.Where(sh => sh.OrderId == o.Id)
+                .OrderByDescending(sh => sh.Id).Select(sh => new { sh.AwbCode, sh.Provider }).FirstOrDefault()
+        })
+        .ToListAsync();
+
+    var items = rows.Select(o => new
+    {
+        id = o.Id,
         orderNumber = o.OrderNumber,
-        userId = o.UserId,
-        totalAmount = o.TotalAmount,
+        customerName = o.CustomerName,
+        customerPhone = o.Phone ?? "",
         status = o.Status.ToString(),
-        createdAt = o.CreatedAt,
-        isExchangeOrder = o.IsExchangeOrder
-    })
-    .ToListAsync();
+        totalAmount = o.TotalAmount,
+        paymentMethod = o.IsCod ? "COD" : "Razorpay",
+        isCodConfirmed = o.IsCod ? (bool?)(o.Status != OrderStatus.PendingCODConfirmation) : null,
+        awbCode = o.Shipment?.AwbCode,
+        shippingProvider = o.Shipment?.Provider,
+        itemCount = o.ItemCount,
+        createdAt = o.CreatedAt
+    });
 
-
-    return Results.Ok(orders);
+    return Results.Ok(new { items, total });
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
@@ -172,6 +236,8 @@ app.MapGet("/api/admin/orders/{orderId:guid}", async (
         status         = order.Status.ToString(),
         subTotal       = order.SubTotal,
         taxAmount      = order.TaxAmount,
+        gstMetal       = OrderGstBreakdown.From(order).GstMetal,   // PRD FR-13-05
+        gstMaking      = OrderGstBreakdown.From(order).GstMaking,
         discountAmount = order.DiscountAmount,
         totalAmount    = order.TotalAmount,
         createdAt      = order.CreatedAt,
@@ -478,7 +544,7 @@ app.MapGet("/api/orders", async (
 //        TotalAmount = total,
 //        CreatedAt = DateTime.UtcNow,
 //        Items = orderItems,
-//        ShippingAddress = await db.CopyAddressSnapshot(dto.ShippingAddressId),
+//        ShippingAddress = await db.CopyAddressSnapshot(dto.ShippingAddressId, userId),
 //        BillingAddress = await db.CopyAddressSnapshot(dto.BillingAddressId)
 //    };
 
@@ -518,6 +584,7 @@ app.MapPost("/api/orders", async (
     var productClient = httpFactory.CreateClient("ProductService");
 
     decimal subTotal = 0;
+    decimal legacyGstMetal = 0m, legacyGstMaking = 0m;
     var orderItems = new List<OrderItem>();
 
     bool requiresConfirmation = false;
@@ -557,8 +624,12 @@ app.MapPost("/api/orders", async (
             });
         }
 
-        var itemTotal = authoritativePrice * item.Quantity;
-        subTotal += itemTotal;
+        // PRD FR-13-05: FinalPrice already includes GST — split it, never add GST on top.
+        var (itemTotal, itemGstMetal, itemGstMaking) = await OrderLinePricing.SplitAsync(
+            productClient, item.ProductId, authoritativePrice, item.Quantity);
+        subTotal       += itemTotal;
+        legacyGstMetal += itemGstMetal;
+        legacyGstMaking+= itemGstMaking;
 
         orderItems.Add(new OrderItem
         {
@@ -572,7 +643,23 @@ app.MapPost("/api/orders", async (
             MakingCharge = variant.MakingCharge,
             HsnCode = variant.HsnCode ?? "9999",
             SacCode = variant.SacCode ?? "9999",
-            ItemTotal = itemTotal
+            Quantity = item.Quantity,
+            ItemTotal = itemTotal,
+            PriceSnapshotJson = System.Text.Json.JsonSerializer.Serialize(new PriceSnapshot
+            {
+                MetalType       = variant.MetalType ?? "",
+                MetalNetWeightGrams = variant.WeightInGrams,
+                MetalRatePerGram    = variant.MetalRate,
+                MakingChargeValue   = variant.MakingCharge,
+                SubTotal        = itemTotal,
+                GstMetalAmount  = itemGstMetal,
+                GstMakingAmount = itemGstMaking,
+                TotalGst        = itemGstMetal + itemGstMaking,
+                TotalPaid       = itemTotal + itemGstMetal + itemGstMaking,
+                HsnCode         = variant.HsnCode ?? "7113",
+                SacCode         = variant.SacCode ?? "9988",
+                SnapshotAt      = DateTime.UtcNow
+            })
         });
     }
 
@@ -584,7 +671,8 @@ app.MapPost("/api/orders", async (
     {
         var productIds = orderItems.Select(i => i.ProductId).ToList();
         var (ok, couponDiscount, couponError) =
-            await EvaluateCoupon(dto.CouponCode, subTotal, userId, productIds, db);
+            // Coupons are evaluated against the GST-inclusive amount the customer sees.
+            await EvaluateCoupon(dto.CouponCode, subTotal + legacyGstMetal + legacyGstMaking, userId, productIds, db);
 
         if (!ok)
             return Results.BadRequest(new { error = couponError });
@@ -594,7 +682,8 @@ app.MapPost("/api/orders", async (
             .FirstAsync(c => c.Code == dto.CouponCode.Trim().ToUpperInvariant());
     }
 
-    var tax   = Math.Round((subTotal - discountAmount) * 0.03m, 2);
+    // PRD FR-13-05: 3% on metal+wastage, 5% on making — taken from the price breakdown, not a flat 3%.
+    var tax   = Math.Round(legacyGstMetal + legacyGstMaking, 2);
     var total = subTotal - discountAmount + tax;
 
     bool isCOD = dto.PaymentMethod == "COD";
@@ -625,8 +714,8 @@ app.MapPost("/api/orders", async (
         CouponCode = appliedCoupon?.Code,
         CreatedAt = DateTime.UtcNow,
         Items = orderItems,
-        ShippingAddress = await db.CopyAddressSnapshot(dto.ShippingAddressId),
-        BillingAddress = await db.CopyAddressSnapshot(dto.BillingAddressId),
+        ShippingAddress = await db.CopyAddressSnapshot(dto.ShippingAddressId, userId),
+        BillingAddress = await db.CopyAddressSnapshot(dto.BillingAddressId, userId),
         PaymentInitiatedAt = isCOD || requiresConfirmation ? null : DateTime.UtcNow,
         PaymentExpiresAt = isCOD || requiresConfirmation
             ? null
@@ -905,7 +994,15 @@ app.MapGet("/api/orders/{orderId:guid}", async (
     if (order == null)
         return Results.NotFound();
 
-    return Results.Ok(order);
+    // PRD FR-13-05: expose the 3% / 5% GST split alongside the stored total.
+    var gstSource = await db.Orders.AsNoTracking().Include(o => o.Items)
+        .FirstAsync(o => o.Id == orderId);
+    var gstSplit = OrderGstBreakdown.From(gstSource);
+    var body = System.Text.Json.JsonSerializer.SerializeToNode(order)!.AsObject();
+    body["gstMetal"]  = gstSplit.GstMetal;
+    body["gstMaking"] = gstSplit.GstMaking;
+
+    return Results.Ok(body);
 })
 .RequireAuthorization();
 
@@ -1293,23 +1390,9 @@ app.MapPost("/api/checkout/validate", async (
             continue; // collect all changes before returning
         }
 
-        // Compute GST per PRD: 3% metal, 5% making
-        // We use livePrice as base and derive GST from breakdown endpoint
-        var lineSubTotal = livePrice * item.Quantity;
-
-        // Approximate GST from price breakdown endpoint
-        decimal lineGstMetal = 0m, lineGstMaking = 0m;
-        try
-        {
-            var breakup = await productClient.GetFromJsonAsync<PriceBreakupDto>(
-                $"/api/internal/variants/{item.ProductVariantId}/price-breakdown");
-            if (breakup != null)
-            {
-                lineGstMetal  = breakup.GstMetal  * item.Quantity;
-                lineGstMaking = breakup.GstMaking * item.Quantity;
-            }
-        }
-        catch { /* GST from breakdown is best-effort; total price is authoritative */ }
+        // PRD FR-13-05: livePrice already includes GST — split it, never add GST on top.
+        var (lineSubTotal, lineGstMetal, lineGstMaking) = await OrderLinePricing.SplitAsync(
+            productClient, item.ProductVariantId, livePrice, item.Quantity);
 
         validatedItems.Add(new CheckoutValidatedItem
         {
@@ -1502,8 +1585,8 @@ app.MapPost("/api/checkout/place-order", async (
         TotalAmount   = session.GrandTotal,
         CreatedAt     = now,
         Items         = orderItems,
-        ShippingAddress = await db.CopyAddressSnapshot(session.ShippingAddressId),
-        BillingAddress  = await db.CopyAddressSnapshot(session.BillingAddressId),
+        ShippingAddress = await db.CopyAddressSnapshot(session.ShippingAddressId, session.UserId),
+        BillingAddress  = await db.CopyAddressSnapshot(session.BillingAddressId, session.UserId),
         PaymentInitiatedAt = isCod || requiresConfirmation || isHighValue ? null : now,
         PaymentExpiresAt   = isCod || requiresConfirmation || isHighValue
             ? null : now.AddMinutes(15),
@@ -2707,13 +2790,17 @@ app.MapGet("/api/admin/gst/returns-summary", async (
             o.CustomerName,
             o.RefundAmount,
             o.CreatedAt,
+            o.TaxAmount,
+            o.TotalAmount,
             BillingState   = o.BillingAddress.State,
         })
         .ToListAsync();
 
     var totalRefund   = refunds.Sum(r => r.RefundAmount ?? 0m);
-    // Tax component of refund = refund / 1.03 * 0.03
-    var taxReversed   = Math.Round(totalRefund / 1.03m * 0.03m, 2);
+    // Tax component of each refund = refund × (order's actual GST ÷ order total).
+    // PRD FR-13-05: GST is 3% + 5% split, so a flat 3/103 would be wrong.
+    var taxReversed   = Math.Round(refunds.Sum(r =>
+        r.TotalAmount > 0 ? (r.RefundAmount ?? 0m) * r.TaxAmount / r.TotalAmount : 0m), 2);
 
     return Results.Ok(new
     {
@@ -4359,6 +4446,39 @@ record DeliveryPromisePreviewItemDto(
 );
 
 // MOD-08: price breakdown from ProductService internal endpoint
+/// <summary>
+/// PRD MOD-13 FR-13-05 [CRITICAL]: ProductService FinalPrice is GST-INCLUSIVE.
+/// Splits a GST-inclusive unit price into its pre-GST amount and the 3% / 5% GST parts,
+/// so orders never add GST on top of a price that already contains it.
+/// </summary>
+static class OrderLinePricing
+{
+    public static async Task<(decimal LineExGst, decimal GstMetal, decimal GstMaking)> SplitAsync(
+        HttpClient productClient, Guid variantId, decimal unitPriceInclGst, int quantity)
+    {
+        decimal unitGstMetal, unitGstMaking;
+        try
+        {
+            var b = await productClient.GetFromJsonAsync<PriceBreakupDto>(
+                $"/api/internal/variants/{variantId}/price-breakdown");
+            if (b is null) throw new InvalidOperationException();
+            unitGstMetal  = b.GstMetal;
+            unitGstMaking = b.GstMaking;
+        }
+        catch
+        {
+            // Breakdown unavailable: treat the whole price as metal-rated (3%) so the total stays correct.
+            unitGstMetal  = unitPriceInclGst - unitPriceInclGst / 1.03m;
+            unitGstMaking = 0m;
+        }
+
+        var gstMetal  = Math.Round(unitGstMetal  * quantity, 2);
+        var gstMaking = Math.Round(unitGstMaking * quantity, 2);
+        var lineExGst = unitPriceInclGst * quantity - gstMetal - gstMaking;
+        return (lineExGst, gstMetal, gstMaking);
+    }
+}
+
 record PriceBreakupDto(
     decimal MetalCost,
     decimal WastageCost,
