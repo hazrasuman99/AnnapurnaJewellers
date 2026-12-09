@@ -363,3 +363,5 @@ MigrationBackup/
 FodyWeavers.xsd
 
 .DS_Store
+# Local database dumps (never commit)
+db-backups/

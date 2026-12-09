@@ -23,16 +23,25 @@ public class CartPriceService
     {
         Cart? cart = null;
 
-        // User carts: look up by UserId first
+        // Signed-in shoppers only ever get their own cart. (Falling back to a session cart could hand
+        // them someone else's: callers without an X-Session-Id header all share the session "unknown".)
         if (userId.HasValue)
+        {
             cart = await _db.Carts
                 .Include(c => c.Items)
                 .FirstOrDefaultAsync(c => c.UserId == userId);
+            sessionId = $"user:{userId}";
+        }
+        else if (sessionId != "unknown")
+        {
+            cart = await _db.Carts
+                .Include(c => c.Items)
+                .FirstOrDefaultAsync(c => c.SessionId == sessionId && c.UserId == null);
+        }
 
-        // Fall back to session-keyed cart (guest)
-        cart ??= await _db.Carts
-            .Include(c => c.Items)
-            .FirstOrDefaultAsync(c => c.SessionId == sessionId);
+        // A guest with no session id: hand back an empty, unsaved cart instead of creating rows on every call
+        if (cart == null && !userId.HasValue && sessionId == "unknown")
+            return new Cart { Id = Guid.Empty, SessionId = sessionId, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
 
         if (cart == null)
         {
@@ -234,9 +243,16 @@ public class CartPriceService
             {
                 CartItemId            = item.Id,
                 ProductVariantId      = item.ProductVariantId,
-                ProductName           = item.ProductName,
-                PurityName            = item.PurityName,
-                ImageUrl              = item.ImageUrl,
+                ProductId             = snapshot?.ProductId,
+                ProductName           = snapshot?.ProductName ?? item.ProductName,
+                PurityName            = snapshot?.PurityName ?? item.PurityName,
+                MetalName             = snapshot?.MetalName,
+                Purity                = snapshot?.Purity,
+                WeightInGrams         = snapshot?.WeightInGrams,
+                PurchaseIntent        = snapshot?.PurchaseIntent,
+                UnitGstMetal          = snapshot?.GstMetal ?? 0m,
+                UnitGstMaking         = snapshot?.GstMaking ?? 0m,
+                ImageUrl              = item.ImageUrl ?? snapshot?.ImageUrl,
                 Quantity              = item.Quantity,
                 LockedPrice           = item.LockedPrice,
                 LineTotal             = item.LockedPrice * item.Quantity,
@@ -293,6 +309,7 @@ public class CartPriceService
                 $"/api/products/{snap.ProductId}/price-breakdown?variantId={variantId}");
 
             decimal gstMetal = 0, gstMaking = 0, totalGst = 0;
+            decimal? livePrice = null;
             if (breakupResp.IsSuccessStatusCode)
             {
                 var b = await breakupResp.Content
@@ -302,6 +319,7 @@ public class CartPriceService
                     gstMetal  = b.GstMetal;
                     gstMaking = b.GstMaking;
                     totalGst  = b.TotalGst;
+                    if (b.FinalPrice > 0) livePrice = b.FinalPrice; // today's rate, as the product page shows
                 }
             }
 
@@ -309,9 +327,14 @@ public class CartPriceService
             {
                 VariantId   = snap.VariantId,
                 ProductName = snap.ProductName,
-                PurityName  = snap.MetalType + " " + snap.JewelleryType,
-                ImageUrl    = null,  // ProductService doesn't return image on internal endpoint
-                FinalPrice  = snap.FinalPrice,
+                PurityName  = string.IsNullOrEmpty(snap.PurityName) ? snap.MetalType : $"{snap.MetalType} {snap.PurityName}",
+                ImageUrl    = snap.PrimaryImageUrl,
+                ProductId   = snap.ProductId,
+                MetalName   = snap.MetalType,
+                Purity      = snap.PurityName ?? "",
+                WeightInGrams  = snap.WeightInGrams,
+                PurchaseIntent = snap.PurchaseIntent,
+                FinalPrice  = livePrice ?? snap.FinalPrice,
                 GstMetal    = gstMetal,
                 GstMaking   = gstMaking,
                 TotalGst    = totalGst,
@@ -332,12 +355,16 @@ public class CartPriceService
         string MetalType,
         string JewelleryType,
         decimal FinalPrice,
-        int    PurchaseIntent
+        int    PurchaseIntent,
+        decimal WeightInGrams = 0,
+        string? PurityName = null,
+        string? PrimaryImageUrl = null
     );
 
     private record PriceBreakupResponse(
         decimal GstMetal,
         decimal GstMaking,
-        decimal TotalGst
+        decimal TotalGst,
+        decimal FinalPrice = 0
     );
 }

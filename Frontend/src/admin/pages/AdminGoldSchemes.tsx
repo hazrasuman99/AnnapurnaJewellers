@@ -63,8 +63,9 @@ export default function AdminGoldSchemes() {
       setSchemes((prev) => [scheme, ...prev]);
       setShowEnrol(false);
       showToast("Customer enrolled successfully ✓");
-    } catch {
-      showToast("Failed to enrol customer");
+    } catch (e) {
+      const msg = (e as { response?: { data?: { error?: string } } }).response?.data?.error;
+      showToast(msg ?? "Failed to enrol customer");
     } finally {
       setEnrolLoading(false);
     }

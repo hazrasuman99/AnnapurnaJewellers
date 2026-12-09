@@ -6,10 +6,12 @@ import CloseButton from "./ui/CloseButton";
 
 function userFromToken(token: string, role: UserRole): AuthUser {
   try {
-    const decoded = jwtDecode<{ sub?: string; nameid?: string; unique_name?: string; name?: string }>(token);
+    // The server issues .NET's long claim names; short ones are kept as fallbacks
+    const decoded = jwtDecode<Record<string, string | undefined>>(token);
+    const CLAIM = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/";
     return {
-      id: decoded.sub ?? decoded.nameid ?? "",
-      name: decoded.name ?? decoded.unique_name ?? "User",
+      id: decoded[CLAIM + "nameidentifier"] ?? decoded.sub ?? decoded.nameid ?? "",
+      name: decoded[CLAIM + "name"] ?? decoded.name ?? decoded.unique_name ?? "User",
       role,
     };
   } catch {

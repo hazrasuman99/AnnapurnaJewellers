@@ -1,6 +1,7 @@
 @import "./design/tokens.css";
 @import "./design/themes.css";
 @import "./design/responsive-table.css";
+@import "./design/experience.css";
 
 @tailwind base;
 @tailwind components;

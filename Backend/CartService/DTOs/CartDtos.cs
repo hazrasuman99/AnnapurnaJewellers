@@ -40,7 +40,15 @@ public class CartItemDto
 {
     public Guid CartItemId { get; set; }
     public Guid ProductVariantId { get; set; }
+    public Guid? ProductId { get; set; }
     public string ProductName { get; set; } = "";
+    // What the shop's front end shows and sends to checkout (null when ProductService was unreachable)
+    public string? MetalName { get; set; }
+    public string? Purity { get; set; }
+    public decimal? WeightInGrams { get; set; }
+    public int? PurchaseIntent { get; set; }
+    public decimal UnitGstMetal { get; set; }
+    public decimal UnitGstMaking { get; set; }
     public string PurityName { get; set; } = "";
     public string? ImageUrl { get; set; }
     public int Quantity { get; set; }
@@ -71,6 +79,11 @@ public class VariantPriceSnapshot
     public string ProductName { get; set; } = "";
     public string PurityName { get; set; } = "";
     public string? ImageUrl { get; set; }
+    public Guid ProductId { get; set; }
+    public string MetalName { get; set; } = "";
+    public string Purity { get; set; } = "";
+    public decimal WeightInGrams { get; set; }
+    public int PurchaseIntent { get; set; }
     public decimal FinalPrice { get; set; }
     public decimal GstMetal { get; set; }
     public decimal GstMaking { get; set; }

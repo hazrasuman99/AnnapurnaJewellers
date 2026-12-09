@@ -71,7 +71,8 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
-builder.Services.AddAuthorization();
+// Several admin endpoints use .RequireAuthorization("Admin"); without this policy they all return 500
+builder.Services.AddAuthorization(o => o.AddPolicy("Admin", p => p.RequireRole("Admin")));
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IOrderEmailService, OrderEmailService>();
 builder.Services.AddHostedService<PaymentExpiryWorker>();
@@ -3815,13 +3816,14 @@ app.MapPost("/api/admin/gold-schemes", async (
     db.GoldSchemes.Add(scheme);
     await db.SaveChangesAsync();
 
-    return Results.Created($"/api/admin/gold-schemes/{scheme.Id}", scheme);
+    return Results.Created($"/api/admin/gold-schemes/{scheme.Id}", GoldSchemeAdminView.Of(scheme));
 }).RequireAuthorization("Admin");
 
 // ── Admin: List all schemes (with filters) ───────────────────────────────────
 app.MapGet("/api/admin/gold-schemes", async (
     OrderDbContext db,
     string? status,
+    string? search,
     int page = 1,
     int pageSize = 20) =>
 {
@@ -3833,13 +3835,19 @@ app.MapGet("/api/admin/gold-schemes", async (
         Enum.TryParse<GoldSchemeStatus>(status, true, out var s))
         q = q.Where(g => g.Status == s);
 
+    if (!string.IsNullOrWhiteSpace(search))
+    {
+        var term = search.Trim().ToLower();
+        q = q.Where(g => g.CustomerName.ToLower().Contains(term) || g.CustomerPhone.Contains(term) || g.SchemeNumber.ToLower().Contains(term));
+    }
+
     var total  = await q.CountAsync();
-    var items  = await q.OrderByDescending(g => g.CreatedAt)
+    var rows   = await q.OrderByDescending(g => g.CreatedAt)
                         .Skip((page - 1) * pageSize)
                         .Take(pageSize)
                         .ToListAsync();
 
-    return Results.Ok(new { total, page, pageSize, items });
+    return Results.Ok(new { total, page, pageSize, items = rows.Select(GoldSchemeAdminView.Of) });
 }).RequireAuthorization("Admin");
 
 // ── Admin: Get single scheme ─────────────────────────────────────────────────
@@ -3850,7 +3858,7 @@ app.MapGet("/api/admin/gold-schemes/{id:guid}", async (Guid id, OrderDbContext d
         .Include(g => g.Redemption)
         .FirstOrDefaultAsync(g => g.Id == id);
 
-    return scheme is null ? Results.NotFound() : Results.Ok(scheme);
+    return scheme is null ? Results.NotFound() : Results.Ok(GoldSchemeAdminView.WithInstalments(scheme));
 }).RequireAuthorization("Admin");
 
 // ── Admin: Record a paid instalment ─────────────────────────────────────────
@@ -3901,7 +3909,7 @@ app.MapPost("/api/admin/gold-schemes/{id:guid}/instalments/{instalmentId:guid}/p
     }
 
     await db.SaveChangesAsync();
-    return Results.Ok(scheme);
+    return Results.Ok(GoldSchemeAdminView.WithInstalments(scheme));
 }).RequireAuthorization("Admin");
 
 // ── Admin: Mark instalment missed / waived ───────────────────────────────────
@@ -3929,7 +3937,7 @@ app.MapPatch("/api/admin/gold-schemes/{id:guid}/instalments/{instalmentId:guid}"
         scheme.Status = GoldSchemeStatus.Defaulted;
 
     await db.SaveChangesAsync();
-    return Results.Ok(instalment);
+    return Results.Ok(new { instalment.Id, instalment.InstalmentNumber, Status = instalment.Status.ToString(), instalment.Notes });
 }).RequireAuthorization("Admin");
 
 // ── Admin: Redeem a matured scheme ───────────────────────────────────────────
@@ -3966,7 +3974,7 @@ app.MapPost("/api/admin/gold-schemes/{id:guid}/redeem", async (
     scheme.UpdatedAt = DateTime.UtcNow;
 
     await db.SaveChangesAsync();
-    return Results.Ok(new { scheme, redemption });
+    return Results.Ok(new { scheme = GoldSchemeAdminView.Of(scheme), redemptionId = redemption.Id });
 }).RequireAuthorization("Admin");
 
 // ── Admin: Cancel a scheme ───────────────────────────────────────────────────
@@ -3990,7 +3998,7 @@ app.MapPost("/api/admin/gold-schemes/{id:guid}/cancel", async (
     scheme.UpdatedAt          = DateTime.UtcNow;
 
     await db.SaveChangesAsync();
-    return Results.Ok(scheme);
+    return Results.Ok(GoldSchemeAdminView.Of(scheme));
 }).RequireAuthorization("Admin");
 
 // ── Admin: Stats ─────────────────────────────────────────────────────────────
@@ -4028,7 +4036,7 @@ app.MapGet("/api/gold-schemes", async (OrderDbContext db, HttpContext ctx) =>
         .OrderByDescending(g => g.CreatedAt)
         .ToListAsync();
 
-    return Results.Ok(schemes);
+    return Results.Ok(schemes.Select(GoldSchemeAdminView.WithInstalments));
 }).RequireAuthorization();
 
 // ── Customer: Get single gold scheme ────────────────────────────────────────
@@ -4042,7 +4050,7 @@ app.MapGet("/api/gold-schemes/{id:guid}", async (
         .Include(g => g.Redemption)
         .FirstOrDefaultAsync(g => g.Id == id && g.UserId == userId);
 
-    return scheme is null ? Results.NotFound() : Results.Ok(scheme);
+    return scheme is null ? Results.NotFound() : Results.Ok(GoldSchemeAdminView.WithInstalments(scheme));
 }).RequireAuthorization();
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -4508,3 +4516,53 @@ record CreateCouponRequest(
 
 record PatchCouponRequest(bool? IsActive, DateTime? ValidUntil, int? MaxUses);
 record ValidateCouponRequest(string Code, decimal Subtotal, List<Guid>? ProductIds);
+
+
+/// <summary>Gold scheme in the shape the admin Gold Schemes page reads (no entity back-references).</summary>
+static class GoldSchemeAdminView
+{
+    public static object Of(GoldScheme g) => Build(g, false);
+    public static object WithInstalments(GoldScheme g) => Build(g, true);
+
+    static object Build(GoldScheme g, bool withInstalments)
+    {
+        var inst = g.Instalments ?? new List<GoldSchemeInstalment>();
+        return new
+        {
+            g.Id,
+            g.SchemeNumber,
+            g.UserId,
+            g.CustomerName,
+            g.CustomerEmail,
+            g.CustomerPhone,
+            PlanName             = $"{g.DurationMonths}+{g.BonusMonths} Gold Savings",
+            g.MonthlyAmount,
+            g.DurationMonths,
+            g.BonusMonths,
+            PaidInstalmentsCount = inst.Count(i => i.Status == InstalmentStatus.Paid),
+            g.TotalPaid,
+            TargetAmount         = g.MonthlyAmount * g.DurationMonths,
+            g.BonusAmount,
+            g.RedeemableAmount,
+            Status               = g.Status.ToString(),
+            g.StartDate,
+            MaturityDate         = g.ExpectedEndDate,
+            g.ExpectedEndDate,
+            g.CreatedAt,
+            Instalments          = withInstalments
+                ? inst.OrderBy(i => i.InstalmentNumber).Select(i => (object)new
+                  {
+                      i.Id,
+                      i.InstalmentNumber,
+                      i.DueDate,
+                      i.Amount,
+                      Status     = i.Status.ToString(),
+                      i.PaidAt,
+                      PaymentRef = i.PaymentReference,
+                      i.PaymentReference,
+                      i.PaymentMode,
+                  }).ToList()
+                : null,
+        };
+    }
+}

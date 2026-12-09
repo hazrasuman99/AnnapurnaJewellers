@@ -8,6 +8,9 @@ export type ProductListItem = {
   category: string;
   primaryImageUrl: string;
   startingPrice: number;
+  /** Distinct metals across variants, e.g. ["Gold"] */
+  metals?: string[];
+  hasDiamond?: boolean;
 };
 
 export type VariantDiamond = {
@@ -64,9 +67,10 @@ export type ProductDetails = {
 export const getLivePrice = async (
   productId: string,
   variantId: string
-): Promise<{ finalPrice: number; breakdown: Record<string, number> }> => {
-  const res = await api.get(`/products/${productId}/price?variantId=${variantId}`);
-  return res.data;
+): Promise<{ finalPrice: number }> => {
+  // The server has no /price endpoint; today's price comes from the breakdown.
+  const res = await api.get<{ finalPrice: number }>(`/products/${productId}/price-breakdown?variantId=${variantId}`);
+  return { finalPrice: res.data.finalPrice };
 };
 
 export type PriceBreakdown = {

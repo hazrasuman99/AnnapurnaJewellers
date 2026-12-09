@@ -94,17 +94,28 @@ app.UseAuthorization();
    EMAIL + PASSWORD LOGIN
    ============================================================ */
 
-app.MapGet("/api/auth/me", (ClaimsPrincipal user) =>
+app.MapGet("/api/auth/me", async (ClaimsPrincipal user, AuthDbContext db) =>
 {
     if (!user.Identity?.IsAuthenticated ?? true)
         return Results.Unauthorized();
 
+    // Current details from the database (the token's copy can be out of date)
+    var idText = user.FindFirstValue(ClaimTypes.NameIdentifier);
+    var row = Guid.TryParse(idText, out var id)
+        ? await db.Users.AsNoTracking().Where(u => u.Id == id)
+            .Select(u => new { u.FullName, u.Email, u.PhoneNumber, u.Role, u.IsEmailVerified, u.IsMobileVerified })
+            .FirstOrDefaultAsync()
+        : null;
+
     return Results.Ok(new
     {
-        userId = user.FindFirstValue(ClaimTypes.NameIdentifier),
-        email = user.FindFirstValue(ClaimTypes.Email),
-        name = user.FindFirstValue(ClaimTypes.Name),
-        role = user.FindFirstValue(ClaimTypes.Role)
+        userId = idText,
+        email = row?.Email ?? user.FindFirstValue(ClaimTypes.Email),
+        phone = row?.PhoneNumber ?? user.FindFirstValue(ClaimTypes.MobilePhone),
+        name = row?.FullName ?? user.FindFirstValue(ClaimTypes.Name),
+        role = row?.Role ?? user.FindFirstValue(ClaimTypes.Role),
+        isEmailVerified = row?.IsEmailVerified ?? false,
+        isMobileVerified = row?.IsMobileVerified ?? false,
     });
 })
 .RequireAuthorization();
@@ -330,7 +341,7 @@ app.MapGet("/api/site/experience", async (AuthDbContext db) =>
 app.MapPut("/api/admin/site/experience",
 async (UpdateExperienceRequest req, AuthDbContext db) =>
 {
-var allowed = new[] { "default", "festive", "occasion", "winter", "pujo", "akshaya", "baisakh", "monsoon" };
+var allowed = new[] { "default", "festive", "dhanteras", "diwali", "occasion", "newyear", "pujo", "dussehra", "akshaya", "baisakh" };
 
 if (!allowed.Contains(req.Mode))
 return Results.BadRequest("Invalid experience mode");
@@ -537,6 +548,23 @@ app.MapDelete("/api/account/family/{id}", async (
    ════════════════════════════════════════════════════════════════════════════ */
 
 // ── GET /api/admin/dashboard/users  —  user growth + loyalty + gold KPIs ──
+// ── GET /api/admin/dashboard/users/lookup?phone=  —  find a customer by mobile (gold-scheme enrolment)
+app.MapGet("/api/admin/dashboard/users/lookup", async (string phone, AuthDbContext db) =>
+{
+    var digits = new string((phone ?? "").Where(char.IsDigit).ToArray());
+    if (digits.Length < 10) return Results.BadRequest(new { error = "Enter a 10-digit mobile number." });
+    var last10 = digits[^10..];
+    var candidates = await db.Users.AsNoTracking()
+        .Where(u => u.PhoneNumber != null && u.PhoneNumber.EndsWith(last10))
+        .Select(u => new { u.Id, u.FullName, u.Email, u.PhoneNumber })
+        .ToListAsync();
+    var user = candidates.FirstOrDefault(u => new string(u.PhoneNumber!.Where(char.IsDigit).ToArray()).EndsWith(last10));
+    return user is null
+        ? Results.NotFound(new { error = "No customer account with that mobile number." })
+        : Results.Ok(user);
+})
+.RequireAuthorization(policy => policy.RequireRole("Admin"));
+
 app.MapGet("/api/admin/dashboard/users", async (
     AuthDbContext db,
     int days = 30) =>

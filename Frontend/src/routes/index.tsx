@@ -32,6 +32,7 @@ import AdminDashboard from "../pages/admin/AdminDashboard";
 import AdminPayments from "../pages/admin/AdminPayments";
 // New admin pages
 import AdminProducts from "../admin/pages/AdminProducts";
+import PolicyPage from "../pages/PolicyPage";
 import AdminProductEdit from "../admin/pages/AdminProductEdit";
 import AdminOrderList from "../admin/pages/AdminOrderList";
 import AdminOrderView from "../admin/pages/AdminOrderView";
@@ -67,6 +68,9 @@ export default function AppRoutes() {
       <Route path="/search" element={<SearchPage />} />
       {/* Development only: UI kit catalogue */}
       {import.meta.env.DEV && <Route path="/dev/ui" element={<UiCatalogue />} />}
+      <Route path="/privacy" element={<PolicyPage kind="privacy" />} />
+      <Route path="/terms" element={<PolicyPage kind="terms" />} />
+      <Route path="/refund" element={<PolicyPage kind="refund" />} />
       <Route path="/contact" element={<Contact />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
       <Route path="/reset-password" element={<ResetPassword />} />
@@ -77,6 +81,7 @@ export default function AppRoutes() {
 
       {/* ================= Cart & Checkout ================= */}
       <Route path="/cart" element={<Cart />} />
+      <Route path="/wishlist" element={<Wishlist />} />
       <Route path="/checkout" element={<Checkout />} />
       <Route path="/checkout/success" element={<CheckoutSuccess />} />
       <Route path="/checkout/failure" element={<CheckoutFailure />} />
@@ -99,8 +104,8 @@ export default function AppRoutes() {
         <Route path="payments" element={<Payments />} />
         <Route path="settings" element={<Settings />} />
 
-        {/* Wishlist */}
-        <Route path="wishlist" element={<Wishlist />} />
+        {/* Wishlist lives at /wishlist (guests have one too) */}
+        <Route path="wishlist" element={<Navigate to="/wishlist" replace />} />
 
         {/* Reviews — write from account (also accessible via /products/:id/write-review) */}
         <Route path="reviews/write/:productId" element={<WriteReview />} />

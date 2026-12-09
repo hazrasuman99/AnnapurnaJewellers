@@ -1,27 +1,51 @@
 type ExploreBarProps = {
   selectedOccasion: string | null;
   selectedStyle: string | null;
+  selectedMetal: string | null;
   sortOption: string;
 
   onOccasionChange: (value: string | null) => void;
   onStyleChange: (value: string | null) => void;
+  onMetalChange: (value: string | null) => void;
   onSortChange: (value: string) => void;
 };
 
 const OCCASIONS = ["Wedding", "Daily Wear", "Gifting", "Festive"];
 const STYLES = ["Minimal", "Timeless", "Statement", "Bold"];
+export const METALS = ["Gold", "Diamond", "Silver"];
 
 export default function ExploreBar({
   selectedOccasion,
   selectedStyle,
+  selectedMetal,
   sortOption,
   onOccasionChange,
   onStyleChange,
+  onMetalChange,
   onSortChange,
 }: ExploreBarProps) {
   return (
     <section className="border-b bg-white">
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-5">
+        {/* Shop by metal */}
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-sm text-gray-500 min-w-fit">Shop by metal:</span>
+          {METALS.map((metal) => {
+            const active = selectedMetal === metal;
+            return (
+              <button
+                key={metal}
+                onClick={() => onMetalChange(active ? null : metal)}
+                aria-pressed={active}
+                className={`px-4 py-1.5 rounded-full text-sm transition-all
+                  ${active ? "bg-gray-900 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"}`}
+              >
+                {metal}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Explore by Occasion */}
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-sm text-gray-500 min-w-fit">

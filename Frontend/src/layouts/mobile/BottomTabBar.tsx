@@ -4,28 +4,29 @@ import { useCart } from "../../cart/contexts/CartContext";
 import { cx } from "../../lib/cx";
 import type { TabKey } from "../../routes/registry";
 
-interface Tab { key: TabKey; label: string; icon: string; to: string; needsLogin?: boolean; }
+interface Tab { key: TabKey; label: string; icon: string; to: string; needsLogin?: boolean; hiddenForGuests?: boolean; }
 
 const TABS: Tab[] = [
   { key: "home", label: "Home", icon: "🏠", to: "/" },
   { key: "shop", label: "Shop", icon: "💍", to: "/products" },
-  { key: "wishlist", label: "Wishlist", icon: "♡", to: "/account/wishlist", needsLogin: true },
-  { key: "cart", label: "Bag", icon: "🛍️", to: "/cart" },
+  { key: "wishlist", label: "Wishlist", icon: "♡", to: "/wishlist" },
+  { key: "cart", label: "Bag", icon: "🛍️", to: "/cart", needsLogin: true, hiddenForGuests: true },
   { key: "account", label: "Account", icon: "👤", to: "/account", needsLogin: true },
 ];
 
-/** Phone bottom navigation. Login-only tabs open the login sheet when signed out. */
+/** Phone bottom navigation. Login-only tabs open the login sheet when signed out; the Bag is shown only when signed in. */
 export default function BottomTabBar({ active, onLoginRequired }: { active?: TabKey; onLoginRequired: () => void }) {
   const { isAuthenticated } = useAuth();
   const { totalItems } = useCart();
+  const tabs = TABS.filter((t) => isAuthenticated || !t.hiddenForGuests);
 
   return (
     <nav
       aria-label="Main"
       className="md:hidden fixed inset-x-0 bottom-0 z-nav box-content h-[var(--bottombar-h)] overflow-hidden bg-surface/95 backdrop-blur border-t border-line pb-[var(--safe-bottom)]"
     >
-      <ul className="grid grid-cols-5 h-[var(--bottombar-h)]">
-        {TABS.map((t) => {
+      <ul className={cx("grid h-[var(--bottombar-h)]", tabs.length === 5 ? "grid-cols-5" : "grid-cols-4")}>
+        {tabs.map((t) => {
           const selected = active === t.key;
           const content = (
             <>

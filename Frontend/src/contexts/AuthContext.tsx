@@ -76,7 +76,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       try {
         const res = await api.get("/auth/me");
         const restoredUser: AuthUser = {
-          id: res.data.id,
+          id: res.data.userId ?? res.data.id,
           name: res.data.name,
           role: res.data.role as UserRole,
         };

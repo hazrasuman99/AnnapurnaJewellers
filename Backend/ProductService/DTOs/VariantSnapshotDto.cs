@@ -8,6 +8,8 @@
         public string MetalType { get; set; } = null!;
         public string JewelleryType { get; set; } = null!;
         public decimal WeightInGrams { get; set; }
+        public string PurityName { get; set; } = "";      // e.g. 22K
+        public string? PrimaryImageUrl { get; set; }
 
         // ✅ Pricing snapshot fields
         public decimal MetalRate { get; set; }

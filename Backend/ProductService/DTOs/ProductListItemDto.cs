@@ -13,5 +13,9 @@ namespace ProductService.DTOs
         // PRD MOD-19
         public string Status { get; set; } = "";
         public string StatusBadge { get; set; } = "";  // e.g. "Only a few left", "Made to Order"
+
+        // Shop "metal" filter: distinct metal names across variants (e.g. "Gold", "Silver")
+        public List<string> Metals { get; set; } = new();
+        public bool HasDiamond { get; set; }
     }
 }

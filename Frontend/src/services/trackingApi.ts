@@ -22,6 +22,7 @@ export const getOrderTracking = (orderId: string): Promise<ShipmentTracking> =>
 export interface ReturnItemRequest {
   productId: string;
   quantity: number;
+  name?: string;
 }
 
 export interface CreateReturnPayload {
@@ -31,5 +32,10 @@ export interface CreateReturnPayload {
   imageUrls?: string[];
 }
 
-export const submitReturnRequest = (orderId: string, payload: CreateReturnPayload) =>
-  api.post(`/orders/${orderId}/returns`, payload).then((r) => r.data);
+/** The server takes one return per order with a free-text reason, so the chosen items and details go into it. */
+export const submitReturnRequest = (orderId: string, payload: CreateReturnPayload) => {
+  const lines = [payload.reason];
+  if (payload.items.length) lines.push("Items: " + payload.items.map((i) => `${i.name ?? i.productId} ×${i.quantity}`).join(", "));
+  if (payload.details) lines.push(payload.details);
+  return api.post(`/orders/${orderId}/return`, { reason: lines.join("\n") }).then((r) => r.data);
+};

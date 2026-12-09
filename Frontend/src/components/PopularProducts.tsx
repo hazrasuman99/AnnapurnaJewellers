@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../utils/axios";
+import { useExperience } from "../contexts/ExperienceContext";
+import { getExperience } from "../experiences";
 
 type CatalogueItem = {
   productId: string;
@@ -20,20 +22,26 @@ const TAGS: Record<number, string> = {
 const PopularProducts = () => {
   const [products, setProducts] = useState<CatalogueItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const festival = getExperience(useExperience().mode);
+  const picks = festival?.picks;
+  const tags: Record<number, string> = picks ? Object.fromEntries(picks.tags.map((t, i) => [[0, 1, 3, 5][i], t])) : TAGS;
 
   useEffect(() => {
-    api
-      .get<{ items: CatalogueItem[]; total: number }>("/catalogue", {
-        params: { pageSize: 6, sortBy: "newest" },
-      })
-      .then((res) => {
-        // API may return { items, total } or a plain array
-        const data = res.data;
-        setProducts(Array.isArray(data) ? data.slice(0, 6) : (data.items ?? []).slice(0, 6));
+    const load = (params: Record<string, unknown>) =>
+      api
+        .get<{ items: CatalogueItem[] } | CatalogueItem[]>("/catalogue", { params: { pageSize: 6, sortBy: "newest", ...params } })
+        .then((res) => (Array.isArray(res.data) ? res.data : res.data.items ?? []));
+
+    setLoading(true);
+    // Festival picks first, topped up with the newest pieces so the grid is always full
+    Promise.all([picks ? load({ search: picks.search }) : Promise.resolve([]), load({})])
+      .then(([matched, newest]) => {
+        const seen = new Set(matched.map((p) => p.productId));
+        setProducts([...matched, ...newest.filter((p) => !seen.has(p.productId))].slice(0, 6));
       })
       .catch(() => setProducts([]))
       .finally(() => setLoading(false));
-  }, []);
+  }, [picks?.search]);
 
   return (
     <section className="bg-[color:var(--bg-primary)] py-20">
@@ -41,10 +49,10 @@ const PopularProducts = () => {
         {/* Header */}
         <div className="text-center mb-14">
           <h2 className="text-3xl md:text-4xl font-bold text-gray-800 mb-3">
-            Popular Picks
+            {picks?.title ?? "Popular Picks"}
           </h2>
           <p className="text-gray-600 max-w-xl mx-auto">
-            Jewellery our customers love and choose again and again.
+            {picks?.subtitle ?? "Jewellery our customers love and choose again and again."}
           </p>
         </div>
 
@@ -83,9 +91,9 @@ const PopularProducts = () => {
                 "
               >
                 {/* Tag */}
-                {TAGS[index] && (
+                {tags[index] && (
                   <span className="absolute top-4 left-4 z-10 bg-[color:var(--accent)] text-white text-xs font-semibold px-3 py-1 rounded-full shadow">
-                    {TAGS[index]}
+                    {tags[index]}
                   </span>
                 )}
 

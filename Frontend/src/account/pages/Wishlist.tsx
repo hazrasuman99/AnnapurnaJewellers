@@ -1,29 +1,39 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  getWishlist,
+  getWishlistWithPrices,
   removeFromWishlist,
+  WISHLIST_CHANGED_EVENT,
   type WishlistItem,
 } from "../../services/wishlistApi";
 import { useCart } from "../../cart/contexts/CartContext";
+import { useAuth } from "../../contexts/AuthContext";
 
 export default function Wishlist() {
   const [items, setItems] = useState<WishlistItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const { addItem } = useCart();
+  const { isAuthenticated } = useAuth();
 
-  useEffect(() => {
-    getWishlist()
+  const load = useCallback(() => {
+    getWishlistWithPrices(isAuthenticated)
       .then(setItems)
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [isAuthenticated]);
+
+  // Reload on sign-in/out and whenever the list changes (e.g. the guest list merging into the account)
+  useEffect(() => {
+    load();
+    window.addEventListener(WISHLIST_CHANGED_EVENT, load);
+    return () => window.removeEventListener(WISHLIST_CHANGED_EVENT, load);
+  }, [load]);
 
   const handleRemove = async (id: string) => {
     setRemovingId(id);
     try {
-      await removeFromWishlist(id);
+      await removeFromWishlist(isAuthenticated, id);
       setItems((prev) => prev.filter((i) => i.id !== id));
     } catch {
       // silent
@@ -36,9 +46,9 @@ export default function Wishlist() {
     addItem({
       id: item.variantId ?? item.productId,
       name: `${item.productName}${item.variantLabel ? ` (${item.variantLabel})` : ""}`,
-      price: item.finalPrice,
+      price: item.finalPrice ?? 0,
       quantity: 1,
-      imageUrl: item.imageUrl,
+      imageUrl: item.imageUrl ?? "",
       meta: { metal: "", purity: "", weight: 0, purchaseIntent: 0 },
     });
   };
@@ -63,6 +73,18 @@ export default function Wishlist() {
       <h1 className="mb-2 text-2xl font-semibold text-gray-900">My Wishlist</h1>
       <p className="text-sm text-gray-500 mb-8">
         {items.length} {items.length === 1 ? "item" : "items"} saved
+        {!isAuthenticated && items.length > 0 && (
+          <>
+            {" "}on this device ·{" "}
+            <button
+              type="button"
+              className="underline text-gray-700"
+              onClick={() => window.dispatchEvent(new Event("aj:login-required"))}
+            >
+              Sign in to keep them in your account
+            </button>
+          </>
+        )}
       </p>
 
       {items.length === 0 ? (
@@ -102,7 +124,8 @@ export default function Wishlist() {
                   </div>
                 )}
                 <button
-                  onClick={() => handleRemove(item.id)}
+                  type="button"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleRemove(item.id); }}
                   disabled={removingId === item.id}
                   className="absolute top-3 right-3 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 shadow text-rose-500 hover:bg-rose-50 hover:text-rose-600 transition-colors disabled:opacity-50"
                   title="Remove from wishlist"
@@ -125,8 +148,9 @@ export default function Wishlist() {
                   <p className="text-xs text-gray-500 mt-0.5">{item.variantLabel}</p>
                 )}
                 <p className="mt-2 text-base font-bold text-gray-900">
-                  ₹{item.finalPrice.toLocaleString("en-IN")}
+                  {item.finalPrice != null ? `₹${item.finalPrice.toLocaleString("en-IN")}` : "Price on request"}
                 </p>
+                {item.inStock === false && <p className="text-xs text-rose-600 mt-0.5">Out of stock</p>}
                 <p className="text-xs text-gray-400 mt-0.5">
                   Added{" "}
                   {new Date(item.addedAt).toLocaleDateString("en-IN", {
@@ -139,7 +163,8 @@ export default function Wishlist() {
                 <div className="mt-4 flex gap-2">
                   <button
                     onClick={() => handleMoveToCart(item)}
-                    className="flex-1 rounded-lg bg-gray-900 py-2 text-xs font-medium text-white hover:bg-black transition"
+                    disabled={item.finalPrice == null || item.inStock === false}
+                    className="flex-1 rounded-lg bg-gray-900 py-2 text-xs font-medium text-white hover:bg-black transition disabled:opacity-40"
                   >
                     Add to Cart
                   </button>

@@ -157,15 +157,22 @@ export default function Navbar({ onLoginClick, onSignUpClick }: Props) {
                 📍 Visit Store
               </button>
 
-              {/* ✅ Cart Link */}
-              <Link to="/cart" className={`${linkClass} relative`}>
-                Cart
-                {totalItems > 0 && (
-                  <span className="absolute -top-2 -right-3 flex h-4 w-4 items-center justify-center rounded-full bg-[color:var(--accent)] text-[10px] font-bold text-white">
-                    {totalItems > 9 ? "9+" : totalItems}
-                  </span>
-                )}
+              {/* Wishlist: for everyone (guests keep theirs on this device) */}
+              <Link to="/wishlist" className={linkClass} aria-label="Wishlist">
+                ♡ Wishlist
               </Link>
+
+              {/* Cart: only for signed-in shoppers */}
+              {isAuthenticated && (
+                <Link to="/cart" className={`${linkClass} relative`}>
+                  Cart
+                  {totalItems > 0 && (
+                    <span className="absolute -top-2 -right-3 flex h-4 w-4 items-center justify-center rounded-full bg-[color:var(--accent)] text-[10px] font-bold text-white">
+                      {totalItems > 9 ? "9+" : totalItems}
+                    </span>
+                  )}
+                </Link>
+              )}
             </div>
 
             {/* Auth */}

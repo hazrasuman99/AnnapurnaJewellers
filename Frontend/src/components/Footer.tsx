@@ -1,8 +1,11 @@
+import { Link } from "react-router-dom";
+
 const Footer = () => {
   const year = new Date().getFullYear();
 
   return (
-    <footer className="bg-[color:var(--bg-footer)] text-gray-300">
+    // Always dark, whatever the theme (the theme has no footer colour, which left the white headings invisible)
+    <footer className="bg-[#1c1917] text-gray-300">
       <div className="max-w-7xl mx-auto px-6 py-16">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-10">
           {/* Brand */}
@@ -24,11 +27,10 @@ const Footer = () => {
                 { label: "Products", href: "/products" },
                 { label: "About Us", href: "/about" },
                 { label: "Contact", href: "/contact" },
-                { label: "Admin", href: "/admin" },
               ].map((link) => (
                 <li key={link.href}>
-                  <a
-                    href={link.href}
+                  <Link
+                    to={link.href}
                     className="
                       relative inline-block
                       text-gray-400
@@ -41,7 +43,7 @@ const Footer = () => {
                     "
                   >
                     {link.label}
-                  </a>
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -60,8 +62,8 @@ const Footer = () => {
                 { label: "Return & Exchange", href: "/refund" },
               ].map((link) => (
                 <li key={link.href}>
-                  <a
-                    href={link.href}
+                  <Link
+                    to={link.href}
                     className="
                       relative inline-block
                       text-gray-400
@@ -74,7 +76,7 @@ const Footer = () => {
                     "
                   >
                     {link.label}
-                  </a>
+                  </Link>
                 </li>
               ))}
             </ul>

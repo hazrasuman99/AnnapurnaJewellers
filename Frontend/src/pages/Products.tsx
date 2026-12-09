@@ -39,6 +39,7 @@ export default function Products() {
   const [searchTerm, setSearchTerm] = useState(urlSearch);
   const [selectedOccasion, setSelectedOccasion] = useState<string | null>(null);
   const [selectedStyle, setSelectedStyle] = useState<string | null>(null);
+  const [selectedMetal, setSelectedMetal] = useState<string | null>(null);
   const [sortOption, setSortOption] = useState("most-loved");
 
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -83,6 +84,15 @@ export default function Products() {
       );
     }
 
+    /* Metal: Diamond = any diamond-set piece; Gold/Silver = that metal */
+    if (selectedMetal) {
+      list = list.filter((p) =>
+        selectedMetal === "Diamond"
+          ? !!p.hasDiamond
+          : (p.metals ?? []).some((m) => m.toLowerCase() === selectedMetal.toLowerCase()),
+      );
+    }
+
     if (selectedStyle) {
       const keywords = STYLE_MAP[selectedStyle] || [];
       list = [
@@ -105,11 +115,11 @@ export default function Products() {
     }
 
     return list;
-  }, [allProducts, searchTerm, selectedOccasion, selectedStyle, sortOption]);
+  }, [allProducts, searchTerm, selectedOccasion, selectedStyle, selectedMetal, sortOption]);
 
   useEffect(() => {
     setVisibleCount(BATCH_SIZE);
-  }, [selectedOccasion, selectedStyle, sortOption, searchTerm]);
+  }, [selectedOccasion, selectedStyle, selectedMetal, sortOption, searchTerm]);
 
   const visibleProducts = filteredProducts.slice(0, visibleCount);
 
@@ -166,6 +176,8 @@ export default function Products() {
       <ExploreBar
         selectedOccasion={selectedOccasion}
         selectedStyle={selectedStyle}
+        selectedMetal={selectedMetal}
+        onMetalChange={setSelectedMetal}
         sortOption={sortOption}
         onOccasionChange={setSelectedOccasion}
         onStyleChange={setSelectedStyle}

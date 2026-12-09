@@ -42,7 +42,7 @@ export const markInstalmentPaid = (
   instalmentId: string,
   paymentRef?: string
 ): Promise<void> =>
-  api.post(`/admin/gold-schemes/${schemeId}/instalments/${instalmentId}/pay`, { paymentRef }).then(() => {});
+  api.post(`/admin/gold-schemes/${schemeId}/instalments/${instalmentId}/pay`, { paymentReference: paymentRef }).then(() => {});
 
 export const matureScheme = (id: string): Promise<void> =>
   api.post(`/admin/gold-schemes/${id}/mature`).then(() => {});
@@ -53,11 +53,26 @@ export const redeemScheme = (id: string, notes?: string): Promise<void> =>
 export const cancelScheme = (id: string, reason: string): Promise<void> =>
   api.post(`/admin/gold-schemes/${id}/cancel`, { reason }).then(() => {});
 
-export const enrolCustomer = (payload: {
+/** Enrol an existing customer (found by mobile number) in a gold savings scheme. */
+export const enrolCustomer = async (payload: {
   customerPhone: string;
   planName: string;
   monthlyAmount: number;
   durationMonths: number;
   startDate: string;
-}): Promise<AdminGoldScheme> =>
-  api.post("/admin/gold-schemes/enrol", payload).then((r) => r.data);
+}): Promise<AdminGoldScheme> => {
+  const { data: customer } = await api.get<{ id: string; fullName: string; email: string | null; phoneNumber: string }>(
+    "/admin/dashboard/users/lookup",
+    { params: { phone: payload.customerPhone } },
+  );
+  const { data } = await api.post<AdminGoldScheme>("/admin/gold-schemes", {
+    userId: customer.id,
+    customerName: customer.fullName,
+    customerEmail: customer.email ?? "",
+    customerPhone: customer.phoneNumber,
+    monthlyAmount: payload.monthlyAmount,
+    durationMonths: payload.durationMonths,
+    startDate: payload.startDate ? new Date(payload.startDate).toISOString() : undefined,
+  });
+  return data;
+};

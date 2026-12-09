@@ -70,6 +70,7 @@ export default function ReturnRequest() {
         items: selectedItems.map((i) => ({
           productId: i.productId,
           quantity: i.quantity,
+          name: i.name,
         })),
         reason,
         details: details || undefined,

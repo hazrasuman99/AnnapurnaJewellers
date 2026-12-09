@@ -6,7 +6,7 @@ import { useCart } from "../contexts/CartContext";
 import MobileCheckoutBar from "../components/MobileCheckoutBar";
 
 const Cart = () => {
-  const { items } = useCart();
+  const { items, loading } = useCart();
   const [appliedCoupon, setAppliedCoupon] = useState<{
     code: string;
     discountAmount: number;
@@ -18,7 +18,9 @@ const Cart = () => {
         Your Shopping Bag
       </h1>
 
-      {items.length === 0 ? (
+      {items.length === 0 && loading ? (
+        <p className="text-center py-20 text-gray-500">Loading your bag…</p>
+      ) : items.length === 0 ? (
         <div className="text-center py-20">
           <p className="text-lg font-medium text-gray-800 mb-2">Your cart is empty</p>
           <p className="text-sm text-gray-600 mb-6">

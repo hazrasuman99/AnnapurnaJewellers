@@ -8,7 +8,7 @@ export const menuGroups: { heading: string; items: MenuItem[] }[] = [
     items: [
       { label: "Dashboard", to: "/account", end: true },
       { icon: "📦", label: "My Orders", to: "/account/orders" },
-      { icon: "♡", label: "Wishlist", to: "/account/wishlist" },
+      { icon: "♡", label: "Wishlist", to: "/wishlist" },
     ],
   },
   {

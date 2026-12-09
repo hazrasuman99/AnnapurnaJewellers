@@ -170,7 +170,9 @@ app.MapGet("/api/products", async (
                 .OrderBy(v => v.FinalPrice)
                 .Select(v => v.FinalPrice)
                 .First(),
-            p.Status
+            p.Status,
+            Metals = p.Variants.Select(v => v.MetalPurity.Metal.Name).Distinct().ToList(),
+            HasDiamond = db.VariantDiamonds.Any(d => p.Variants.Select(v => v.Id).Contains(d.ProductVariantId))
         })
         .ToListAsync();
 
@@ -182,7 +184,9 @@ app.MapGet("/api/products", async (
         PrimaryImageUrl = p.PrimaryImageUrl,
         StartingPrice   = p.StartingPrice,
         Status          = ProductStatusService.ToApiString(p.Status),
-        StatusBadge     = ProductStatusService.GetBadge(p.Status) ?? ""
+        StatusBadge     = ProductStatusService.GetBadge(p.Status) ?? "",
+        Metals          = p.Metals,
+        HasDiamond      = p.HasDiamond || p.Metals.Any(m => m.Equals("Diamond", StringComparison.OrdinalIgnoreCase))
     }));
 });
 
@@ -254,6 +258,12 @@ app.MapGet("/api/internal/variants/{variantId:guid}", async (
     if (variant == null)
         return Results.NotFound();
 
+    var primaryImage = await db.ProductImages
+        .Where(i => i.ProductId == variant.ProductId)
+        .OrderByDescending(i => i.IsPrimary)
+        .Select(i => i.ImageUrl)
+        .FirstOrDefaultAsync();
+
     // Fetch current market rate for this metal purity
     var marketRate = await db.MarketRates
         .Where(mr => mr.MetalPurityId == variant.MetalPurityId)
@@ -271,6 +281,8 @@ app.MapGet("/api/internal/variants/{variantId:guid}", async (
         MetalType = variant.MetalPurity.Metal.Name,
         JewelleryType = variant.Product.Category.Name,
         WeightInGrams = variant.WeightInGrams,
+        PurityName = variant.MetalPurity.Name,
+        PrimaryImageUrl = primaryImage,
         MetalRate = metalRatePerGram,
         MakingCharge = makingCharge,
         HsnCode = variant.Product.HsnCode,
@@ -380,14 +392,43 @@ app.MapPost("/api/products/{productId:guid}/variants", async (
         PurchaseIntent = req.PurchaseIntent
     };
 
-    variant.FinalPrice = PriceCalculator.Calculate(db, variant);
+    if (req.WeightInGrams <= 0)
+        return Results.BadRequest(new { error = "Weight must be more than 0 g." });
+    if (!await db.MetalPurities.AnyAsync(p => p.Id == req.MetalPurityId))
+        return Results.BadRequest(new { error = "Unknown metal purity." });
+
+    if (!await db.MarketRates.AnyAsync(m => m.MetalPurityId == req.MetalPurityId))
+        return Results.BadRequest(new { error = "No market rate is set for this purity yet. Add today's rate in Rates first." });
 
     db.ProductVariants.Add(variant);
+
+    if (req.CopyStonesFromVariantId is Guid sourceId)
+    {
+        if (!await db.ProductVariants.AnyAsync(v => v.Id == sourceId && v.ProductId == productId))
+            return Results.BadRequest(new { error = "The variant to copy stones from isn't part of this product." });
+
+        foreach (var d in await db.VariantDiamonds.AsNoTracking().Where(d => d.ProductVariantId == sourceId).ToListAsync())
+            db.VariantDiamonds.Add(new VariantDiamond
+            {
+                Id = Guid.NewGuid(), ProductVariantId = variant.Id,
+                Carat = d.Carat, Cut = d.Cut, Color = d.Color, Clarity = d.Clarity,
+            });
+        foreach (var g in await db.VariantGemstones.AsNoTracking().Where(g => g.ProductVariantId == sourceId).ToListAsync())
+            db.VariantGemstones.Add(new VariantGemstone
+            {
+                Id = Guid.NewGuid(), ProductVariantId = variant.Id,
+                GemstoneType = g.GemstoneType, Quality = g.Quality, WeightInRatti = g.WeightInRatti, Quantity = g.Quantity,
+            });
+    }
+
+    // Saved first: the price includes the stones, which the calculator reads from the database
+    await db.SaveChangesAsync();
+    variant.FinalPrice = await PriceCalculator.CalculateAsync(db, variant);
     await db.SaveChangesAsync();
 
     return Results.Created(
         $"/api/products/{productId}/variants/{variant.Id}",
-        variant);
+        new { variant.Id, variant.FinalPrice });
 
 })
 .RequireAuthorization(policy => policy.RequireRole("Admin"));
@@ -910,7 +951,8 @@ app.MapPost("/api/admin/metals", async (
 
     await db.SaveChangesAsync();
     return Results.Ok();
-});
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
 
 
 app.MapPost("/api/admin/metals/{metalId}/purities", async (
@@ -941,7 +983,8 @@ app.MapPost("/api/admin/metals/{metalId}/purities", async (
 
     await db.SaveChangesAsync();
     return Results.Ok();
-});
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
 
 app.MapPost("/api/admin/categories", async (
     CreateCategoryRequest request,
@@ -1374,6 +1417,50 @@ async (Guid productId, Guid variantId, ProductDbContext db) =>
 })
 .RequireAuthorization(p => p.RequireRole("Admin"));
 
+// ── Edit a variant (ADMIN): purity, weight, wastage, making charge, purchase type; re-priced at today's rate
+app.MapPatch("/api/admin/products/{productId:guid}/variants/{variantId:guid}",
+async (Guid productId, Guid variantId, UpdateVariantRequest req, ProductDbContext db) =>
+{
+    var variant = await db.ProductVariants
+        .FirstOrDefaultAsync(v => v.Id == variantId && v.ProductId == productId);
+    if (variant == null) return Results.NotFound(new { error = "Variant not found." });
+
+    if (req.MetalPurityId.HasValue)
+    {
+        if (!await db.MetalPurities.AnyAsync(p => p.Id == req.MetalPurityId.Value))
+            return Results.BadRequest(new { error = "Unknown metal purity." });
+        variant.MetalPurityId = req.MetalPurityId.Value;
+    }
+    if (req.WeightInGrams.HasValue)
+    {
+        if (req.WeightInGrams.Value <= 0) return Results.BadRequest(new { error = "Weight must be more than 0 g." });
+        variant.WeightInGrams = req.WeightInGrams.Value;
+    }
+    if (req.WastagePercentage.HasValue)
+    {
+        if (req.WastagePercentage.Value is < 0 or > 100) return Results.BadRequest(new { error = "Wastage must be between 0 and 100%." });
+        variant.WastagePercentage = req.WastagePercentage.Value;
+    }
+    if (req.MakingChargePerGram.HasValue)
+    {
+        if (req.MakingChargePerGram.Value < 0) return Results.BadRequest(new { error = "Making charge can't be negative." });
+        variant.MakingChargePerGram = req.MakingChargePerGram.Value;
+    }
+    if (req.PurchaseIntent.HasValue) variant.PurchaseIntent = req.PurchaseIntent.Value;
+
+    try
+    {
+        variant.FinalPrice = await PriceCalculator.CalculateAsync(db, variant);
+    }
+    catch (InvalidOperationException)
+    {
+        return Results.BadRequest(new { error = "No market rate is set for this purity yet. Add today's rate in Rates first." });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { variant.Id, variant.FinalPrice });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
 // ── Delete a product image (ADMIN) ───────────────────────────────────────────
 app.MapDelete("/api/admin/products/{productId:guid}/images/{imageId:guid}",
 async (Guid productId, Guid imageId, ProductDbContext db) =>
@@ -1422,13 +1509,70 @@ app.MapPatch("/api/admin/products/{productId:guid}", async (
     if (product == null)
         return Results.NotFound();
 
-    product.Name        = req.Name.Trim();
-    product.Description = req.Description.Trim();
-    product.CategoryId  = req.CategoryId;
+    // Partial update: only the fields sent are changed
+    if (req.Name is not null)        product.Name        = req.Name.Trim();
+    if (req.Description is not null) product.Description = req.Description.Trim();
+    if (req.CategoryId.HasValue)     product.CategoryId  = req.CategoryId.Value;
+    if (req.HsnCode is not null)     product.HsnCode     = string.IsNullOrWhiteSpace(req.HsnCode) ? null : req.HsnCode.Trim();
+    if (req.SacCode is not null)     product.SacCode     = string.IsNullOrWhiteSpace(req.SacCode) ? null : req.SacCode.Trim();
+    if (req.IsActive == false)       product.Status      = ProductStatus.Draft;
+    else if (req.IsActive == true && product.Status is ProductStatus.Draft or ProductStatus.Discontinued)
+                                     product.Status      = ProductStatus.Available;
 
     await db.SaveChangesAsync();
     return Results.Ok("Product updated");
 })
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Product detail for the admin editor (ADMIN) ──────────────────────────────
+app.MapGet("/api/admin/products/{productId:guid}", async (Guid productId, ProductDbContext db) =>
+{
+    var p = await db.Products
+        .AsNoTracking()
+        .Where(x => x.Id == productId)
+        .Select(x => new
+        {
+            x.Id,
+            x.Name,
+            x.Description,
+            x.CategoryId,
+            CategoryName = x.Category.Name,
+            x.HsnCode,
+            x.SacCode,
+            IsActive = x.Status != ProductStatus.Draft && x.Status != ProductStatus.Discontinued,
+            Images = x.Images.OrderByDescending(i => i.IsPrimary)
+                .Select(i => new { i.Id, Url = i.ImageUrl, i.IsPrimary }).ToList(),
+            Variants = x.Variants.OrderBy(v => v.WeightInGrams).Select(v => new
+            {
+                v.Id,
+                MetalId           = v.MetalPurity.MetalId,
+                MetalName         = v.MetalPurity.Metal.Name,
+                PurityId          = v.MetalPurityId,
+                PurityName        = v.MetalPurity.Name,
+                GrossWeight       = v.WeightInGrams,
+                NetWeight         = v.WeightInGrams,
+                WastagePercent    = v.WastagePercentage,
+                MakingChargeType  = "PerGram",
+                MakingChargeValue = v.MakingChargePerGram,
+                v.StockQuantity,
+                PurchaseIntent    = (int)v.PurchaseIntent,
+                v.FinalPrice,
+                DiamondCount      = db.VariantDiamonds.Count(d => d.ProductVariantId == v.Id),
+                DiamondCarats     = db.VariantDiamonds.Where(d => d.ProductVariantId == v.Id).Sum(d => (decimal?)d.Carat) ?? 0,
+                GemstoneCount     = db.VariantGemstones.Where(g => g.ProductVariantId == v.Id).Sum(g => (int?)g.Quantity) ?? 0,
+                IsActive          = true,
+                HallmarkNumber    = v.HallmarkCertificates.Select(h => h.Huid).FirstOrDefault(),
+            }).ToList(),
+        })
+        .FirstOrDefaultAsync();
+    return p is null ? Results.NotFound(new { error = "Product not found." }) : Results.Ok(p);
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── Categories for admin pickers (ADMIN) ─────────────────────────────────────
+app.MapGet("/api/admin/categories", async (ProductDbContext db) =>
+    Results.Ok(await db.Categories.AsNoTracking().OrderBy(c => c.Name)
+        .Select(c => new { c.Id, c.Name }).ToListAsync()))
 .RequireAuthorization(p => p.RequireRole("Admin"));
 
 // ── Delete a product (ADMIN) ──────────────────────────────────────────────────
@@ -1519,6 +1663,7 @@ app.MapGet("/api/admin/products", async (
     string? status,
     string? search,
     Guid? categoryId,
+    bool? isActive,
     ProductDbContext db,
     int page = 1,
     int pageSize = 50
@@ -1547,6 +1692,12 @@ app.MapGet("/api/admin/products", async (
     if (categoryId.HasValue)
         query = query.Where(p => p.CategoryId == categoryId);
 
+    // "Active" = anything but Draft/Discontinued (same rule as the editor and the toggle)
+    if (isActive == true)
+        query = query.Where(p => p.Status != ProductStatus.Draft && p.Status != ProductStatus.Discontinued);
+    else if (isActive == false)
+        query = query.Where(p => p.Status == ProductStatus.Draft || p.Status == ProductStatus.Discontinued);
+
     var total = await query.CountAsync();
 
     var raw = await query
@@ -1557,6 +1708,8 @@ app.MapGet("/api/admin/products", async (
         {
             p.Id,
             p.Name,
+            p.CategoryId,
+            p.HsnCode,
             CategoryName    = p.Category.Name,
             p.Status,
             p.PublishAt,
@@ -1574,8 +1727,13 @@ app.MapGet("/api/admin/products", async (
     var items = raw.Select(p => new
     {
         productId       = p.Id,
+        id              = p.Id,              // admin list page reads id / categoryName / isActive / hsnCode
         name            = p.Name,
         category        = p.CategoryName,
+        categoryName    = p.CategoryName,
+        categoryId      = p.CategoryId,
+        hsnCode         = p.HsnCode,
+        isActive        = p.Status != ProductStatus.Draft && p.Status != ProductStatus.Discontinued,
         primaryImageUrl = p.PrimaryImageUrl,
         status          = ProductStatusService.ToApiString(p.Status),
         badge           = ProductStatusService.GetBadge(p.Status),
@@ -2701,38 +2859,83 @@ app.MapPost("/api/products/{productId:guid}/questions/{questionId:guid}/answers/
 });
 
 // ── PATCH /api/admin/questions/{id}  —  close a question ─────────────────────
+// Admin Q&A moderation. "Published" = visible on the product page (anything not Closed).
 app.MapPatch("/api/admin/questions/{id:guid}", async (
-    ProductDbContext db, Guid id, PatchQuestionRequest req) =>
+    ProductDbContext db, HttpContext ctx, Guid id, PatchQuestionRequest req) =>
 {
     var question = await db.ProductQuestions.FindAsync(id);
     if (question is null) return Results.NotFound();
 
-    question.Status = req.Status;
-    await db.SaveChangesAsync();
-    return Results.Ok(question);
-})
-.RequireAuthorization();
+    if (!string.IsNullOrWhiteSpace(req.Answer))
+    {
+        var userId = Guid.TryParse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : Guid.Empty;
+        db.ProductAnswers.Add(new ProductAnswer
+        {
+            QuestionId       = id,
+            AnsweredByUserId = userId,
+            AnswererName     = "Annapurna Jewellers",
+            Body             = req.Answer.Trim(),
+            IsFromAdmin      = true,
+        });
+        if (question.Status == QuestionStatus.Open) question.Status = QuestionStatus.Answered;
+    }
+    if (req.IsPublished == true && question.Status == QuestionStatus.Closed)
+        question.Status = await db.ProductAnswers.AnyAsync(a => a.QuestionId == id) || !string.IsNullOrWhiteSpace(req.Answer)
+            ? QuestionStatus.Answered : QuestionStatus.Open;
+    if (req.IsPublished == false) question.Status = QuestionStatus.Closed;
+    if (req.Status.HasValue) question.Status = req.Status.Value;
 
-// ── GET /api/admin/questions  —  all open questions ───────────────────────────
+    await db.SaveChangesAsync();
+    return Results.Ok(new { question.Id, Status = question.Status.ToString() });
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// Remove a question from the site (kept in the database as Closed)
+app.MapDelete("/api/admin/questions/{id:guid}", async (ProductDbContext db, Guid id) =>
+{
+    var question = await db.ProductQuestions.FindAsync(id);
+    if (question is null) return Results.NotFound();
+    question.Status = QuestionStatus.Closed;
+    await db.SaveChangesAsync();
+    return Results.Ok();
+})
+.RequireAuthorization(p => p.RequireRole("Admin"));
+
+// ── GET /api/admin/questions  —  questions for moderation ─────────────────────
 app.MapGet("/api/admin/questions", async (
-    ProductDbContext db, QuestionStatus? status,
+    ProductDbContext db, QuestionStatus? status, bool? answered,
     int page = 1, int pageSize = 25) =>
 {
-    var q = db.ProductQuestions
-        .Include(q => q.Answers)
-        .AsQueryable();
+    pageSize = Math.Clamp(pageSize, 1, 100);
+    page     = Math.Max(1, page);
+    var q = db.ProductQuestions.AsNoTracking().AsQueryable();
 
     if (status.HasValue) q = q.Where(x => x.Status == status.Value);
+    if (answered == true)  q = q.Where(x => x.Answers.Any());
+    if (answered == false) q = q.Where(x => !x.Answers.Any());
 
     var total = await q.CountAsync();
     var items = await q
         .OrderByDescending(x => x.CreatedAt)
         .Skip((page - 1) * pageSize).Take(pageSize)
+        .Select(x => new
+        {
+            x.Id,
+            x.ProductId,
+            ProductName  = x.Product.Name,
+            CustomerName = x.AskerName,
+            Question     = x.Body,
+            Answer       = x.Answers.OrderByDescending(a => a.IsFromAdmin).ThenBy(a => a.CreatedAt)
+                              .Select(a => a.Body).FirstOrDefault(),
+            IsPublished  = x.Status != QuestionStatus.Closed,
+            Status       = x.Status.ToString(),
+            x.CreatedAt,
+        })
         .ToListAsync();
 
     return Results.Ok(new { total, page, pageSize, items });
 })
-.RequireAuthorization();
+.RequireAuthorization(p => p.RequireRole("Admin"));
 
 // ── GET /api/admin/reviews/stats  —  review dashboard ────────────────────────
 app.MapGet("/api/admin/reviews/stats", async (ProductDbContext db) =>
@@ -2827,7 +3030,7 @@ record ReviewReplyRequest(string Body, string? ReplierName);
 record ReportReviewRequest(ReviewReportReason Reason, string? Details);
 record AskQuestionRequest(string Body, string AskerName);
 record AnswerQuestionRequest(string Body, string AnswererName);
-record PatchQuestionRequest(QuestionStatus Status);
+record PatchQuestionRequest(QuestionStatus? Status = null, string? Answer = null, bool? IsPublished = null);
 record UpdateMakingChargeRequest(string DefaultMakingChargeType, decimal DefaultMakingChargeValue);
 
 record CreateMetalRequest(string Name);
@@ -2846,9 +3049,20 @@ record CreateProductRequest(
 );
 
 record UpdateProductRequest(
-    string Name,
-    string Description,
-    Guid CategoryId
+    string? Name,
+    string? Description,
+    Guid? CategoryId,
+    string? HsnCode = null,
+    string? SacCode = null,
+    bool? IsActive = null
+);
+
+record UpdateVariantRequest(
+    Guid? MetalPurityId = null,
+    decimal? WeightInGrams = null,
+    decimal? WastagePercentage = null,
+    decimal? MakingChargePerGram = null,
+    PurchaseIntent? PurchaseIntent = null
 );
 
 record CreateVariantRequest(
@@ -2856,7 +3070,9 @@ record CreateVariantRequest(
     decimal WeightInGrams,
     decimal MakingChargePerGram,
     decimal WastagePercentage,
-    PurchaseIntent PurchaseIntent
+    PurchaseIntent PurchaseIntent,
+    // Same design in another purity: carry over that variant's diamonds and gemstones
+    Guid? CopyStonesFromVariantId = null
 );
 
 record UpsertMarketRateRequest(

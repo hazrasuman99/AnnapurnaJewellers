@@ -1,11 +1,15 @@
 import { Link } from "react-router-dom";
+import { useExperience } from "../contexts/ExperienceContext";
+import { getExperience } from "../experiences";
+import type { Crop } from "../experiences/types";
+import { cropStyle } from "./experience/FestiveCards";
 
 type CollectionItem = {
   title: string;
   subtitle: string;
   image: string;
   search: string; // query param for /products?search=...
-};
+} & Crop;
 
 const collections: CollectionItem[] = [
   {
@@ -35,23 +39,26 @@ const collections: CollectionItem[] = [
 ];
 
 const FeaturedCollections = () => {
+  // A live festival brings its own collections, heading and photos
+  const festival = getExperience(useExperience().mode);
+  const items: CollectionItem[] = festival?.collections.items ?? collections;
+  const title = festival?.collections.title ?? "Explore Our Collections";
+  const subtitle = festival?.collections.subtitle ?? "Handpicked designs to suit every occasion, crafted with purity and care.";
+
   return (
     <section className="bg-[color:var(--bg-secondary)] py-16">
       <div className="max-w-7xl mx-auto px-6">
         {/* Section Header */}
         <div className="text-center mb-12">
           <h2 className="text-3xl md:text-4xl font-bold text-gray-800 mb-3">
-            Explore Our Collections
+            {title}
           </h2>
-          <p className="text-gray-600 max-w-xl mx-auto">
-            Handpicked designs to suit every occasion, crafted with purity and
-            care.
-          </p>
+          <p className="text-gray-600 max-w-xl mx-auto">{subtitle}</p>
         </div>
 
         {/* Collection Grid */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-          {collections.map((item, index) => (
+          {items.map((item, index) => (
             <Link
               key={index}
               to={`/products?search=${encodeURIComponent(item.search)}`}
@@ -63,10 +70,14 @@ const FeaturedCollections = () => {
               "
             >
               {/* Image */}
-              <div
-                className="absolute inset-0 bg-cover bg-center transition-transform duration-[3000ms] group-hover:scale-110"
-                style={{ backgroundImage: `url('${item.image}')` }}
-              />
+              {festival ? (
+                <img src={item.image} alt="" loading="lazy" className="festive-crop absolute inset-0 h-full w-full object-cover" style={cropStyle(item)} />
+              ) : (
+                <div
+                  className="absolute inset-0 bg-cover bg-center transition-transform duration-[3000ms] group-hover:scale-110"
+                  style={{ backgroundImage: `url('${item.image}')` }}
+                />
+              )}
 
               {/* Overlay */}
               <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent" />

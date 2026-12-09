@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { EXPERIENCE_MODES, experienceLabel, type ExperienceMode } from "../../design/themes";
 import { getSiteExperience, setSiteExperience } from "../../api/site";
 
-/** Site-wide theme switcher (festive / winter / occasion). Lives on the admin Dashboard. */
+/** Site-wide theme switcher (festivals / occasion). Lives on the admin Dashboard. */
 export default function SiteExperienceCard() {
   const [liveMode, setLiveMode] = useState<ExperienceMode>("default");
   const [draftMode, setDraftMode] = useState<ExperienceMode>("default");
@@ -56,7 +56,7 @@ export default function SiteExperienceCard() {
           </h2>
 
           <p className="text-sm text-gray-600">
-            Control festive, winter or occasion-based themes.
+            Control festival or occasion-based themes.
           </p>
 
           <select

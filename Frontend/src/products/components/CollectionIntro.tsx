@@ -54,10 +54,6 @@ export default function CollectionIntro() {
             Designed to glow through festivals, rituals, and moments of joy.
           </span>
 
-          <span className="copy-winter">
-            Refined elegance crafted for calm evenings and timeless memories.
-          </span>
-
           <span className="copy-occasion">
             Made for love stories, milestones, and once-in-a-lifetime moments.
           </span>
@@ -72,10 +68,6 @@ export default function CollectionIntro() {
 
           <span className="copy-baisakh">
             Shubho Noborsho! Begin the new year with something golden.
-          </span>
-
-          <span className="copy-monsoon">
-            Fresh as the first rain — emeralds, pearls, and gold that glows on grey days.
           </span>
         </p>
       </div>

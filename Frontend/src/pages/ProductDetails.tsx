@@ -8,7 +8,7 @@ import {
   type ProductVariant,
 } from "../services/productApi";
 import { useCart } from "../cart/contexts/CartContext";
-import { addToWishlist, removeFromWishlist, getWishlist } from "../services/wishlistApi";
+import { addToWishlist, removeFromWishlist, getWishlist, WISHLIST_CHANGED_EVENT } from "../services/wishlistApi";
 
 import ProductHero from "../products/components/ProductHero";
 import AssuranceStrip from "../products/components/AssuranceStrip";
@@ -61,12 +61,19 @@ export default function ProductDetailsPage() {
     });
   }, [productId]);
 
+  // Re-check when the wishlist changes elsewhere (e.g. the guest list merging in after sign-in)
+  const [wishlistTick, setWishlistTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setWishlistTick((n) => n + 1);
+    window.addEventListener(WISHLIST_CHANGED_EVENT, bump);
+    return () => window.removeEventListener(WISHLIST_CHANGED_EVENT, bump);
+  }, []);
+
   // Check if current variant is in wishlist
   useEffect(() => {
     if (!productId || !selectedVariant) return;
-    // Guests have no wishlist; asking would only return 401
-    if (!isAuthenticated) { setWishlistItemId(null); return; }
-    getWishlist()
+    // Guests' wishlist is on this device; signed-in shoppers' is on the server
+    getWishlist(isAuthenticated)
       .then((items) => {
         const match = items.find(
           (i) => i.productId === productId && i.variantId === selectedVariant.variantId
@@ -74,7 +81,7 @@ export default function ProductDetailsPage() {
         setWishlistItemId(match?.id ?? null);
       })
       .catch(() => setWishlistItemId(null));
-  }, [productId, selectedVariant, isAuthenticated]);
+  }, [productId, selectedVariant, isAuthenticated, wishlistTick]);
 
   // Fetch live price when variant changes
   const fetchLivePrice = useCallback(
@@ -103,11 +110,15 @@ export default function ProductDetailsPage() {
     setWishlistLoading(true);
     try {
       if (isWishlisted && wishlistItemId) {
-        await removeFromWishlist(wishlistItemId);
+        await removeFromWishlist(isAuthenticated, wishlistItemId);
         setWishlistItemId(null);
       } else {
-        const res = await addToWishlist(product.productId, selectedVariant.variantId);
-        const newId = (res as any)?.data?.id ?? null;
+        const newId = await addToWishlist(isAuthenticated, {
+          productId: product.productId,
+          variantId: selectedVariant.variantId,
+          productName: product.name,
+          imageUrl: product.images[0] ?? null,
+        });
         setWishlistItemId(newId);
       }
     } catch {

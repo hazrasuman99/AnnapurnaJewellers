@@ -18,7 +18,7 @@ import { summariseCartGst } from "../../cart/utils/gst";
 
 
 const Checkout = () => {
-  const { items, clearCart, hasConfirmBeforeOrderItem } = useCart();
+  const { items, clearCart, hasConfirmBeforeOrderItem, loading: bagLoading } = useCart();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -53,7 +53,7 @@ const Checkout = () => {
   if (items.length === 0) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-10">
-        <p>Your bag is empty</p>
+        <p>{bagLoading ? "Loading your bag…" : "Your bag is empty"}</p>
       </div>
     );
   }

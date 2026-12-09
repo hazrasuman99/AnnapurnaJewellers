@@ -1,14 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   getAdminProductDetail,
   updateProduct,
-  updateVariantStock,
-  updateVariantMakingCharge,
   getAdminCategories,
   type AdminProductDetail,
-  type AdminVariant,
 } from "../services/adminProductApi";
+import VariantEditor from "../components/VariantEditor";
 
 export default function AdminProductEdit() {
   const { productId } = useParams<{ productId: string }>();
@@ -25,9 +23,6 @@ export default function AdminProductEdit() {
   const [categoryId, setCategoryId] = useState("");
   const [hsnCode, setHsnCode] = useState("");
 
-  // variant edit
-  const [stockEdits, setStockEdits] = useState<Record<string, number>>({});
-  const [mcEdits, setMcEdits] = useState<Record<string, { type: string; value: number }>>({});
 
   useEffect(() => {
     if (!productId) return;
@@ -41,15 +36,14 @@ export default function AdminProductEdit() {
       setDescription(p.description);
       setCategoryId(p.categoryId);
       setHsnCode(p.hsnCode || "");
-      const stocks: Record<string, number> = {};
-      const mcs: Record<string, { type: string; value: number }> = {};
-      p.variants.forEach((v) => {
-        stocks[v.id] = v.stockQuantity;
-        mcs[v.id] = { type: v.makingChargeType, value: v.makingChargeValue };
-      });
-      setStockEdits(stocks);
-      setMcEdits(mcs);
     }).catch(() => {}).finally(() => setLoading(false));
+  }, [productId]);
+
+  // After a variant is added, edited or deleted: fresh variants and prices (keeps unsaved product details)
+  const reloadVariants = useCallback(async () => {
+    if (!productId) return;
+    const p = await getAdminProductDetail(productId);
+    setProduct((prev) => (prev ? { ...prev, variants: p.variants } : p));
   }, [productId]);
 
   const showToast = (msg: string) => {
@@ -70,21 +64,6 @@ export default function AdminProductEdit() {
     }
   };
 
-  const handleSaveVariant = async (v: AdminVariant) => {
-    if (!productId) return;
-    try {
-      await Promise.all([
-        updateVariantStock(productId, v.id, stockEdits[v.id] ?? v.stockQuantity),
-        updateVariantMakingCharge(productId, v.id, {
-          makingChargeType: mcEdits[v.id]?.type ?? v.makingChargeType,
-          makingChargeValue: mcEdits[v.id]?.value ?? v.makingChargeValue,
-        }),
-      ]);
-      showToast(`${v.metalName} ${v.purityName} variant saved ✓`);
-    } catch {
-      showToast("Failed to save variant");
-    }
-  };
 
   if (loading) {
     return (
@@ -200,94 +179,7 @@ export default function AdminProductEdit() {
       </div>
 
       {/* Variants */}
-      <div className="bg-white rounded-xl border p-5 space-y-4">
-        <h2 className="font-semibold text-gray-800">Variants ({product.variants.length})</h2>
-
-        {product.variants.length === 0 ? (
-          <p className="text-sm text-gray-400">No variants configured.</p>
-        ) : (
-          <div className="space-y-4">
-            {product.variants.map((v) => (
-              <div key={v.id} className="rounded-lg border border-gray-200 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="font-medium text-sm text-gray-900">
-                      {v.metalName} · {v.purityName}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      Gross {v.grossWeight}g · Net {v.netWeight}g · Wastage {v.wastagePercent}%
-                      {v.hallmarkNumber ? ` · HM: ${v.hallmarkNumber}` : ""}
-                    </p>
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                      v.isActive ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
-                    }`}
-                  >
-                    {v.isActive ? "Active" : "Inactive"}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-xs text-gray-500 mb-1">Stock Qty</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={stockEdits[v.id] ?? v.stockQuantity}
-                      onChange={(e) =>
-                        setStockEdits((prev) => ({ ...prev, [v.id]: Number(e.target.value) }))
-                      }
-                      className="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-gray-500 mb-1">Making Charge Type</label>
-                    <select
-                      value={mcEdits[v.id]?.type ?? v.makingChargeType}
-                      onChange={(e) =>
-                        setMcEdits((prev) => ({
-                          ...prev,
-                          [v.id]: { ...prev[v.id], type: e.target.value },
-                        }))
-                      }
-                      className="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    >
-                      <option value="PerGram">Per Gram</option>
-                      <option value="Percent">Percent</option>
-                      <option value="Fixed">Fixed</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs text-gray-500 mb-1">Making Charge Value</label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      value={mcEdits[v.id]?.value ?? v.makingChargeValue}
-                      onChange={(e) =>
-                        setMcEdits((prev) => ({
-                          ...prev,
-                          [v.id]: { ...prev[v.id], value: Number(e.target.value) },
-                        }))
-                      }
-                      className="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    />
-                  </div>
-                  <div className="flex items-end">
-                    <button
-                      onClick={() => handleSaveVariant(v)}
-                      className="w-full rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 transition"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <VariantEditor productId={product.id} variants={product.variants} onChanged={reloadVariants} toast={showToast} />
     </div>
   );
 }
