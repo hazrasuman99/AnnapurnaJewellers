@@ -6,7 +6,9 @@ import axios, { AxiosError } from "axios";
  * the hosting proxy forward it to the API gateway — so the app works from any device.
  * Only files in src/api may import axios (`npm run check` enforces this).
  */
-const api = axios.create({ baseURL: "/api" });
+// Same address as the website by default ("/api"); set VITE_API_BASE_URL when the API is hosted elsewhere,
+// e.g. https://api.annapurnajewellers.com/api
+const api = axios.create({ baseURL: import.meta.env.VITE_API_BASE_URL || "/api" });
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");

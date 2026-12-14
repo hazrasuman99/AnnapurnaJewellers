@@ -39,7 +39,7 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AllowFrontend", policy =>
     {
         policy
-            .WithOrigins("http://localhost:5173", "http://localhost:5174")
+            .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? new[] { "http://localhost:5173", "http://localhost:5174" }) // the website address(es), from settings
             .AllowAnyHeader()
             .AllowAnyMethod();// 🔥 THIS WAS MISSING
     });
@@ -89,12 +89,12 @@ builder.Services.AddDbContext<OrderDbContext>(options =>
 
 builder.Services.AddHttpClient("ProductService", client =>
 {
-    client.BaseAddress = new Uri("http://localhost:5001"); // ProductService
+    client.BaseAddress = new Uri(builder.Configuration["Services:ProductService"] ?? "http://localhost:5001");
 });
 
 builder.Services.AddHttpClient("UserService", client =>
 {
-    client.BaseAddress = new Uri("http://localhost:5000"); // UserService
+    client.BaseAddress = new Uri(builder.Configuration["Services:Gateway"] ?? "http://localhost:5000"); // reaches UserService through the gateway
 });
 
 // MOD-23: Shiprocket shipping provider

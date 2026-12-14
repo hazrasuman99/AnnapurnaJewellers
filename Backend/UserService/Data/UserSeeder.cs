@@ -14,11 +14,14 @@ namespace UserService.Data
 
             if (!db.Users.Any(u => u.Role == "Admin"))
             {
+                // Only used the first time, on an empty database. On a live server set Seed:AdminEmail
+                // and Seed:AdminPassword; the local defaults below are for development only.
+                var config = services.GetRequiredService<IConfiguration>();
                 db.Users.Add(new User
                 {
                     Id = Guid.NewGuid(),
-                    Email = "admin@annapurna.com",
-                    Password = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                    Email = config["Seed:AdminEmail"] ?? "admin@annapurna.com",
+                    Password = BCrypt.Net.BCrypt.HashPassword(config["Seed:AdminPassword"] ?? "Admin@123"),
                     Role = "Admin"
                 });
 

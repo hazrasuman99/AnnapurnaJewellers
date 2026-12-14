@@ -19,7 +19,8 @@ public class OrderEmailService : IOrderEmailService
     private const string SHOP_CITY    = "Domjur, Howrah";
     private const string SHOP_PHONE   = "+91 98765 43210";
     private const string BRAND_COLOUR = "#B8860B"; // dark goldenrod
-    private const string SHOP_URL     = "http://localhost:5173"; // frontend
+    // The website address used in email links (App:PublicUrl in settings)
+    private string SHOP_URL => (_config["App:PublicUrl"] ?? "http://localhost:5173").TrimEnd('/');
 
     public OrderEmailService(IConfiguration config, ILogger<OrderEmailService> log)
     {

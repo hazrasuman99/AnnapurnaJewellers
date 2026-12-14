@@ -21,7 +21,7 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AllowFrontend", policy =>
     {
         policy
-            .WithOrigins("http://localhost:5173", "http://localhost:5174")
+            .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? new[] { "http://localhost:5173", "http://localhost:5174" }) // the website address(es), from settings
             .AllowAnyHeader()
             .AllowAnyMethod(); ; // 🔥 THIS WAS MISSING
     });
@@ -231,7 +231,7 @@ IEmailService emailService
     var token = await emailTokenService.GenerateAsync(user.Id);
 
     var link =
-        $"http://localhost:5173/verify-email?uid={user.Id}&token={Uri.EscapeDataString(token)}";
+        $"{app.Configuration["App:PublicUrl"]?.TrimEnd('/') ?? "http://localhost:5173"}/verify-email?uid={user.Id}&token={Uri.EscapeDataString(token)}";
 
     await emailService.SendAsync(
         user.Email,
@@ -287,7 +287,7 @@ app.MapPost("/api/auth/forgot-password", async (
     if (user == null) return Results.Ok("If that email is registered you will receive a link shortly");
 
     var token = await resetService.GenerateAsync(user.Id);
-    var link = $"http://localhost:5173/reset-password?uid={user.Id}&token={Uri.EscapeDataString(token)}";
+    var link = $"{app.Configuration["App:PublicUrl"]?.TrimEnd('/') ?? "http://localhost:5173"}/reset-password?uid={user.Id}&token={Uri.EscapeDataString(token)}";
 
     await emailService.SendAsync(
         user.Email,
