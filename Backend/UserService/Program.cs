@@ -36,6 +36,9 @@ builder.Services.AddScoped<JwtService>();
 // Cache (OTP storage)
 builder.Services.AddDistributedMemoryCache();
 
+// Outgoing request URLs carry secrets (the 2Factor URL holds the API key and the OTP): never log them
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
+
 // OTP service
 builder.Services.AddHttpClient();
 
@@ -154,16 +157,27 @@ app.MapPost("/api/auth/login", async (
    ============================================================ */
 app.MapPost("/api/auth/send-otp", async (
     SendOtpRequest req,
-    OtpCacheService otpService
+    OtpCacheService otpService,
+    IWebHostEnvironment env
 ) =>
 {
-    await otpService.GenerateOtpAsync(req.PhoneNumber);
-    return Results.Ok("OTP sent");
+    var phone = OtpCacheService.NormalizePhone(req.PhoneNumber);
+    if (phone == null)
+        return Results.BadRequest(new { error = "Enter a valid 10-digit mobile number." });
+
+    return await otpService.GenerateOtpAsync(phone, env.IsDevelopment()) switch
+    {
+        OtpCacheService.SendResult.Sent          => Results.Ok(new { message = "OTP sent", resendAfterSeconds = 30 }),
+        OtpCacheService.SendResult.TooSoon       => Results.Json(new { error = "Please wait 30 seconds before asking for another code." }, statusCode: 429),
+        OtpCacheService.SendResult.DailyLimit    => Results.Json(new { error = "Too many codes today for this number. Try again tomorrow or sign in with email." }, statusCode: 429),
+        OtpCacheService.SendResult.NotConfigured => Results.Json(new { error = "Sign-in by phone isn't available right now." }, statusCode: 503),
+        _                                        => Results.Json(new { error = "Couldn't send the SMS. Please try again." }, statusCode: 502),
+    };
 })
 .DisableAntiforgery();
 
 /* ============================================================
-   VERIFY OTP
+   VERIFY OTP: signs in, or creates the account on first use
    ============================================================ */
 app.MapPost("/api/auth/verify-otp", async (
     VerifyOtpDto req,
@@ -172,28 +186,103 @@ app.MapPost("/api/auth/verify-otp", async (
     AuthDbContext db
 ) =>
 {
-    var valid = await otpService.VerifyOtpAsync(req.PhoneNumber, req.Otp);
-    if (!valid) return Results.BadRequest("Invalid OTP");
+    var phone = OtpCacheService.NormalizePhone(req.PhoneNumber);
+    if (phone == null || string.IsNullOrWhiteSpace(req.Otp))
+        return Results.BadRequest(new { error = "Invalid or expired code." });
 
-    var user = await db.Users.FirstOrDefaultAsync(u => u.PhoneNumber == req.PhoneNumber);
+    if (!await otpService.VerifyOtpAsync(phone, req.Otp.Trim()))
+        return Results.BadRequest(new { error = "Invalid or expired code." });
+
+    // Older accounts may have the number saved as +91…/91…
+    var user = await db.Users.FirstOrDefaultAsync(u =>
+        u.PhoneNumber == phone || u.PhoneNumber == "+91" + phone || u.PhoneNumber == "91" + phone);
 
     if (user == null)
     {
         user = new User
         {
             Id = Guid.NewGuid(),
-            PhoneNumber = req.PhoneNumber,
+            PhoneNumber = phone,
+            AuthProvider = "Phone",
             Role = "Customer",
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
         };
         db.Users.Add(user);
-        await db.SaveChangesAsync();
     }
+    user.IsMobileVerified = true;
+    user.LastLoginAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
 
     var token = jwtService.GenerateToken(user);
     return Results.Ok(new { token, role = user.Role });
 })
 .DisableAntiforgery();
+
+/* ============================================================
+   GOOGLE SIGN-IN: the website sends the ID token Google gave it; we check it
+   with Google, then sign in (or create) the account with that verified email.
+   Off until Google:ClientId is set.
+   ============================================================ */
+app.MapPost("/api/auth/google", async (
+    GoogleSignInRequest req,
+    IConfiguration config,
+    JwtService jwtService,
+    AuthDbContext db,
+    ILogger<Program> log
+) =>
+{
+    var clientId = config["Google:ClientId"];
+    if (string.IsNullOrWhiteSpace(clientId))
+        return Results.Json(new { error = "Google sign-in isn't available right now." }, statusCode: 503);
+
+    Google.Apis.Auth.GoogleJsonWebSignature.Payload payload;
+    try
+    {
+        payload = await Google.Apis.Auth.GoogleJsonWebSignature.ValidateAsync(req.Credential,
+            new Google.Apis.Auth.GoogleJsonWebSignature.ValidationSettings { Audience = new[] { clientId } });
+    }
+    catch (Exception ex)
+    {
+        log.LogWarning(ex, "Rejected Google sign-in token");
+        return Results.Json(new { error = "Google sign-in failed. Please try again." }, statusCode: 401);
+    }
+
+    if (!payload.EmailVerified || string.IsNullOrWhiteSpace(payload.Email))
+        return Results.Json(new { error = "Your Google account's email isn't verified." }, statusCode: 401);
+
+    var email = payload.Email.Trim().ToLowerInvariant();
+    var user = await db.Users.FirstOrDefaultAsync(u => u.Email != null && u.Email.ToLower() == email);
+
+    if (user == null)
+    {
+        user = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = email,
+            FullName = payload.Name ?? "",
+            AuthProvider = "Google",
+            Role = "Customer",
+            CreatedAt = DateTime.UtcNow,
+        };
+        db.Users.Add(user);
+    }
+    // Google has confirmed the address, so an existing email account can sign in with Google too
+    if (!user.IsEmailVerified) { user.IsEmailVerified = true; user.EmailVerifiedAt = DateTime.UtcNow; }
+    if (string.IsNullOrWhiteSpace(user.FullName) && !string.IsNullOrWhiteSpace(payload.Name)) user.FullName = payload.Name;
+    user.LastLoginAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+
+    var token = jwtService.GenerateToken(user);
+    return Results.Ok(new { token, role = user.Role });
+})
+.DisableAntiforgery();
+
+/* Which sign-in methods the website should show */
+app.MapGet("/api/auth/providers", (IConfiguration config, IWebHostEnvironment env) => Results.Ok(new
+{
+    googleClientId = string.IsNullOrWhiteSpace(config["Google:ClientId"]) ? null : config["Google:ClientId"],
+    phoneOtp = !string.IsNullOrWhiteSpace(config["TwoFactor:ApiKey"]) || env.IsDevelopment(),
+}));
 
 /* ============================================================
    EMAIL REGISTRATION
@@ -994,3 +1083,5 @@ record GoldInstallmentPayRequest(
     string? Note);
 
 record PatchGoldSchemeStatusRequest(GoldSchemeStatus Status);
+
+record GoogleSignInRequest(string Credential);

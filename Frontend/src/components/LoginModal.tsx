@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { jwtDecode } from "jwt-decode";
-import api from "../utils/axios";
+import api, { apiErrorMessage } from "../utils/axios";
+import GoogleSignInButton from "../auth/GoogleSignInButton";
 import { useAuth, UserRole, AuthUser } from "../contexts/AuthContext";
 import CloseButton from "./ui/CloseButton";
 
@@ -47,6 +48,8 @@ export default function LoginModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which sign-in methods the server has switched on
+  const [providers, setProviders] = useState<{ googleClientId: string | null; phoneOtp: boolean } | null>(null);
 
   /* ---------------------------------------------------- */
   /* Effects */
@@ -69,6 +72,11 @@ export default function LoginModal({
   }, [show]);
 
   useEffect(() => {
+    if (!show || providers) return;
+    api.get("/auth/providers").then((r) => setProviders(r.data)).catch(() => setProviders({ googleClientId: null, phoneOtp: false }));
+  }, [show, providers]);
+
+  useEffect(() => {
     if (countdown > 0) {
       const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
       return () => clearTimeout(t);
@@ -88,6 +96,27 @@ export default function LoginModal({
   };
 
   if (!show) return null;
+
+  /** Every sign-in method ends here: keep the token, then a full page load as the user. */
+  const finishSignIn = (token: string, role: UserRole) => {
+    login(token, userFromToken(token, role));
+    window.location.href = role === "Admin" ? "/admin" : "/";
+    setTimeout(onClose, 200);
+  };
+
+  const handleGoogle = async (credential: string) => {
+    setError(null);
+    try {
+      setLoading(true);
+      const res = await api.post("/auth/google", { credential });
+      const { token, role } = res.data as { token: string; role: UserRole };
+      finishSignIn(token, role);
+    } catch (err) {
+      setError(apiErrorMessage(err, "Google sign-in failed. Please try again."));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   /* ---------------------------------------------------- */
   /* Email / Password Login */
@@ -127,8 +156,8 @@ export default function LoginModal({
   const handleSendOtp = async () => {
     setError(null);
 
-    if (!phone || phone.length < 10) {
-      setError("Enter a valid phone number");
+    if (phone.replace(/\D/g, "").length < 10) {
+      setError("Enter a valid 10-digit mobile number");
       return;
     }
 
@@ -138,9 +167,10 @@ export default function LoginModal({
         phoneNumber: phone,
       });
       setOtpSent(true);
-      setCountdown(60);
-    } catch {
-      setError("Failed to send OTP");
+      setOtp("");
+      setCountdown(30);
+    } catch (err) {
+      setError(apiErrorMessage(err, "Couldn't send the code. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -163,11 +193,9 @@ export default function LoginModal({
         role: UserRole;
       };
 
-      login(token, userFromToken(token, role));
-      window.location.href = "/";
-      setTimeout(onClose, 200);
-    } catch {
-      setError("Invalid or expired OTP");
+      finishSignIn(token, role);
+    } catch (err) {
+      setError(apiErrorMessage(err, "Invalid or expired code."));
     } finally {
       setLoading(false);
     }
@@ -236,10 +264,14 @@ export default function LoginModal({
             {otpSent && (
               <input
                 type="text"
-                placeholder="Enter OTP"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="6-digit code from SMS"
                 value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                className="w-full border rounded-md p-2"
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                className="w-full border rounded-md p-2 tracking-widest"
+                autoFocus
               />
             )}
 
@@ -247,34 +279,56 @@ export default function LoginModal({
               <button
                 type="button"
                 onClick={handleSendOtp}
-                className="w-full bg-yellow-600 text-white py-2 rounded-md"
+                disabled={loading}
+                className="w-full bg-yellow-600 text-white py-2 rounded-md disabled:opacity-60"
               >
-                Send OTP
+                {loading ? "Sending…" : "Send OTP"}
               </button>
             ) : (
               <button
                 type="submit"
-                className="w-full bg-yellow-600 text-white py-2 rounded-md"
+                disabled={loading || otp.length !== 6}
+                className="w-full bg-yellow-600 text-white py-2 rounded-md disabled:opacity-60"
               >
-                Verify OTP
+                {loading ? "Checking…" : "Verify OTP"}
               </button>
             )}
 
-            {otpSent && countdown > 0 && (
-              <div className="text-center text-xs text-gray-500">
-                Resend OTP in {countdown}s
+            {otpSent && (
+              <div className="flex justify-between text-xs text-gray-500">
+                <button type="button" className="hover:underline" onClick={() => { setOtpSent(false); setOtp(""); setError(null); }}>
+                  Change number
+                </button>
+                {countdown > 0 ? (
+                  <span>Resend code in {countdown}s</span>
+                ) : (
+                  <button type="button" className="text-yellow-700 hover:underline" onClick={handleSendOtp} disabled={loading}>
+                    Resend code
+                  </button>
+                )}
               </div>
             )}
           </form>
         )}
 
+        {providers?.googleClientId && (
+          <>
+            <div className="my-4 flex items-center gap-3 text-xs text-gray-400">
+              <span className="h-px flex-1 bg-gray-200" /> or <span className="h-px flex-1 bg-gray-200" />
+            </div>
+            <GoogleSignInButton clientId={providers.googleClientId} onCredential={handleGoogle} onError={setError} />
+          </>
+        )}
+
         <div className="mt-4 flex justify-between text-sm text-gray-600">
-          <button
-            onClick={() => setUseOtp((v) => !v)}
-            className="text-yellow-600 hover:underline"
-          >
-            {useOtp ? "Login with Password" : "Login via OTP"}
-          </button>
+          {(providers?.phoneOtp || useOtp) ? (
+            <button
+              onClick={() => { setUseOtp((v) => !v); setError(null); }}
+              className="text-yellow-600 hover:underline"
+            >
+              {useOtp ? "Login with Password" : "Login via OTP"}
+            </button>
+          ) : <span />}
 
           {!useOtp && (
             <button

@@ -53,9 +53,10 @@ api.interceptors.response.use(
 /** Best human-readable message from an API error (server text, problem details, or a fallback). */
 export function apiErrorMessage(err: unknown, fallback = "Something went wrong. Please try again."): string {
   const e = err as AxiosError<unknown>;
-  const data = e?.response?.data as { detail?: string; title?: string; message?: string } | string | undefined;
-  if (typeof data === "string" && data.trim()) return data;
-  if (data && typeof data === "object") return data.detail || data.message || data.title || fallback;
+  const data = e?.response?.data as { error?: string; detail?: string; title?: string; message?: string } | string | undefined;
+  // Short plain messages only: never show a server stack trace or HTML error page to customers
+  if (typeof data === "string" && data.trim()) return data.length <= 200 && !/[<\n]|Exception/.test(data) ? data : fallback;
+  if (data && typeof data === "object") return data.error || data.detail || data.message || data.title || fallback;
   return fallback;
 }
 
